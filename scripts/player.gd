@@ -7,11 +7,12 @@ const GRAVITY := 20.0
 const HEIGHT := 1.8
 
 var active := true
+var view_yaw := 0.0
 var collider := CollisionShape3D.new()
 
-static func planar_velocity(input: Vector2, running: bool) -> Vector3:
+static func planar_velocity(input: Vector2, running: bool, yaw := 0.0) -> Vector3:
 	var dir := input.limit_length(1.0)
-	return Vector3(dir.x, 0, dir.y) * (RUN if running else WALK)
+	return Vector3(dir.x, 0, dir.y).rotated(Vector3.UP, yaw) * (RUN if running else WALK)
 
 # The node origin is at the feet.
 func _ready() -> void:
@@ -37,7 +38,7 @@ func _physics_process(delta: float) -> void:
 		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta)
 
 func step(input: Vector2, running: bool, delta: float) -> void:
-	var planar := planar_velocity(input, running)
+	var planar := planar_velocity(input, running, view_yaw)
 	velocity.x = planar.x
 	velocity.z = planar.z
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta

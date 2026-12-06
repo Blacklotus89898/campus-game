@@ -19,7 +19,9 @@ func _ready() -> void:
 	add_child(car)
 	camera.target = player
 	add_child(camera)
+	camera.yaw = 0.0
 	camera.snap()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_add_light_and_hud()
 
 func _add_light_and_hud() -> void:
@@ -37,12 +39,13 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run    E enter / exit car (stop first)    Space brake"
+	label.text = "WASD move / drive    Shift run    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	add_child(hud)
 
 func _physics_process(_delta: float) -> void:
+	player.view_yaw = camera.yaw
 	if Input.is_action_just_pressed("interact"):
 		interact()
 

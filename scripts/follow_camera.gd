@@ -1,16 +1,65 @@
 class_name FollowCamera
 extends Camera3D
 
-const OFFSET := Vector3(0, 18, 12)
+const SENSITIVITY := 0.004
+const MIN_PITCH := 0.1
+const MAX_PITCH := 1.3
+const MIN_DIST := 4.0
+const MAX_DIST := 40.0
+const RECENTER_DELAY := 1.5
 
 var target: Node3D
+var yaw := 0.0
+var pitch := 0.45
+var distance := 12.0
+var idle := RECENTER_DELAY
 
-func _process(delta: float) -> void:
+static func offset(at_yaw: float, at_pitch: float, dist: float) -> Vector3:
+	return Vector3(0, sin(at_pitch), cos(at_pitch)).rotated(Vector3.UP, at_yaw) * dist
+
+func look(mouse: Vector2) -> void:
+	yaw = wrapf(yaw - mouse.x * SENSITIVITY, -PI, PI)
+	pitch = clampf(pitch + mouse.y * SENSITIVITY, MIN_PITCH, MAX_PITCH)
+	idle = 0.0
+
+func zoom(steps: float) -> void:
+	distance = clampf(distance + steps * 1.5, MIN_DIST, MAX_DIST)
+
+func _ready() -> void:
+	process_physics_priority = 10 # move after the target has moved
+	far = 2000.0
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		look(event.relative)
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			zoom(-1.0)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			zoom(1.0)
+		else:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event.is_action_pressed("ui_cancel"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _physics_process(delta: float) -> void:
 	if target == null:
 		return
-	var wanted := target.global_position + OFFSET
-	global_position = global_position.lerp(wanted, 1.0 - exp(-8.0 * delta))
+	idle += delta
+	# Swing back behind a moving car once the mouse has been still.
+	if target is Car and idle >= RECENTER_DELAY and absf(target.speed) > 0.5:
+		yaw = lerp_angle(yaw, target.rotation.y, 1.0 - exp(-3.0 * delta))
+	snap()
 
 func snap() -> void:
-	global_position = target.global_position + OFFSET
-	look_at(target.global_position)
+	var focus := target.global_position + Vector3.UP * 1.5
+	var wanted := focus + offset(yaw, pitch, distance)
+	# Pull in when a building is between the target and the camera.
+	var query := PhysicsRayQueryParameters3D.create(focus, wanted)
+	if target is CollisionObject3D:
+		query.exclude = [target.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit:
+		wanted = hit.position.move_toward(focus, 0.5)
+	global_position = wanted
+	look_at(focus)
