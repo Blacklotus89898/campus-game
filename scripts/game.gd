@@ -8,6 +8,7 @@ var world := World.new()
 var player := Player.new()
 var car := Car.new()
 var camera := FollowCamera.new()
+var prompt := Label.new()
 
 func _ready() -> void:
 	add_child(world)
@@ -46,18 +47,27 @@ func _add_light_and_hud() -> void:
 	credit.text = "Map data (c) OpenStreetMap contributors"
 	credit.position = Vector2(12, 30)
 	hud.add_child(credit)
+	prompt.text = "Press E to drive"
+	prompt.add_theme_font_size_override("font_size", 28)
+	prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 80)
+	prompt.visible = false
+	hud.add_child(prompt)
 	add_child(hud)
 
 func _physics_process(_delta: float) -> void:
 	player.view_yaw = camera.yaw
+	prompt.visible = _can_enter()
 	if Input.is_action_just_pressed("interact"):
 		interact()
 
 func interact() -> void:
 	if car.driven:
 		_exit_car()
-	elif player.global_position.distance_to(car.global_position) <= ENTER_RANGE:
+	elif _can_enter():
 		_set_driving(true)
+
+func _can_enter() -> bool:
+	return not car.driven and player.global_position.distance_to(car.global_position) <= ENTER_RANGE
 
 func _set_driving(driving: bool) -> void:
 	car.driven = driving
