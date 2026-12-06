@@ -13,4 +13,4 @@ func run(t) -> void:
 	t.check(is_equal_approx(cam.distance, FollowCamera.MAX_DIST), "zoom clamped")
 	cam.free()
 	var v := Player.planar_velocity(Vector2(0, -1), false, PI / 2)
-	t.check(is_equal_approx(v.x, -5.0) and absf(v.z) < 0.001, "walking is camera relative")
+	t.check(is_equal_approx(v.x, -Player.WALK) and absf(v.z) < 0.001, "walking is camera relative")

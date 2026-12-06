@@ -1,0 +1,234 @@
+class_name Strike
+extends RefCounted
+## Strike mode rules (CS-style, bullets, no gore): two teams, health, rounds, and a bomb the attackers plant and the defenders defuse.
+## Pure state and clocks. The host owns the only real instance; clients get copies through to_dict / from_dict.
+
+const WARMUP := 0
+const LIVE := 1
+const OVER := 2
+const BLUE := 0
+const ORANGE := 1
+const NO_BOMB := 0
+const PLANTED := 1
+const DEFUSED := 2
+const EXPLODED := 3
+const HP := 100
+const DAMAGE := 34
+const WARMUP_TIME := 8.0
+const LIVE_TIME := 100.0
+const OVER_TIME := 6.0
+const FUSE_TIME := 25.0
+const PLANT_TIME := 3.0
+const DEFUSE_TIME := 5.0
+const WINS_NEEDED := 7
+const HALF := 6 # rounds before the sides swap
+const TEAM_NAMES: Array[String] = ["Blue", "Orange"]
+const TEAM_COLORS: Array[Color] = [Color(0.2, 0.45, 0.95), Color(0.95, 0.5, 0.1)]
+const SITE_RADIUS := 7.0
+const DEFUSE_RANGE := 3.5
+
+var warmup_time := WARMUP_TIME
+var live_time := LIVE_TIME
+var over_time := OVER_TIME
+var phase := WARMUP
+var left := WARMUP_TIME
+var round_no := 1
+var wins: Array = [0, 0]
+var teams: Dictionary = {} # id -> BLUE / ORANGE
+var hp: Dictionary = {} # id -> health
+var bomb := NO_BOMB
+var bomb_left := 0.0
+var bomb_site := -1
+var bomb_pos := Vector3.ZERO
+var progress := 0.0 # plant or defuse progress, 0..1
+var message := ""
+var last_winner := -1
+var match_over := false
+
+func attacker_team() -> int:
+	return ORANGE if ((round_no - 1) / HALF) % 2 == 0 else BLUE
+
+func defender_team() -> int:
+	return 1 - attacker_team()
+
+# The wanted team if that keeps the teams within one player of each other, else the smaller team.
+func choose_team(want: int) -> int:
+	var b := team_count(BLUE)
+	var o := team_count(ORANGE)
+	if want == BLUE and b <= o:
+		return BLUE
+	if want == ORANGE and o <= b:
+		return ORANGE
+	return BLUE if b <= o else ORANGE
+
+# A player who joins after the warm-up waits for the next round (hp 0).
+func add_player(id: int, want := -1) -> void:
+	if teams.has(id):
+		return
+	teams[id] = choose_team(want)
+	hp[id] = HP if phase == WARMUP else 0
+
+# Only in the warm-up, and only if the teams stay balanced.
+func switch_team(id: int, want: int) -> bool:
+	if phase != WARMUP or not teams.has(id) or teams[id] == want:
+		return false
+	var old: int = teams[id]
+	teams.erase(id)
+	var result := choose_team(want)
+	teams[id] = result if result == want else old
+	return teams[id] == want
+
+# Nearest spot to `target` that is not inside, or within `clearance` metres of, any building outline.
+static func free_spot(target: Vector2, outlines: Array, clearance := 4.0) -> Vector2:
+	for r in range(0, 150, 3):
+		var steps := maxi(1, r / 2)
+		for k in steps:
+			var angle := TAU * k / steps
+			var p := target + Vector2(cos(angle), sin(angle)) * r
+			if _clear(p, outlines, clearance):
+				return p
+	return target
+
+static func _clear(p: Vector2, outlines: Array, clearance: float) -> bool:
+	for outline: PackedVector2Array in outlines:
+		if Geometry2D.is_point_in_polygon(p, outline):
+			return false
+		for i in outline.size():
+			var a := outline[i]
+			var b := outline[(i + 1) % outline.size()]
+			if Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) < clearance:
+				return false
+	return true
+
+func remove_player(id: int) -> void:
+	teams.erase(id)
+	hp.erase(id)
+
+func team_count(team: int) -> int:
+	var n := 0
+	for id in teams:
+		if teams[id] == team:
+			n += 1
+	return n
+
+func alive(team: int) -> int:
+	var n := 0
+	for id in teams:
+		if teams[id] == team and hp.get(id, 0) > 0:
+			n += 1
+	return n
+
+func is_alive(id: int) -> bool:
+	return hp.get(id, 0) > 0
+
+func can_start() -> bool:
+	return team_count(BLUE) > 0 and team_count(ORANGE) > 0
+
+func start_round() -> void:
+	for id in teams:
+		hp[id] = HP
+	bomb = NO_BOMB
+	bomb_left = 0.0
+	bomb_site = -1
+	progress = 0.0
+	phase = WARMUP
+	left = warmup_time
+
+# Returns true if this hit eliminated the player. No friendly fire.
+func damage(shooter: int, victim: int, amount := DAMAGE) -> bool:
+	if phase != LIVE or not is_alive(victim) or not is_alive(shooter) or teams.get(shooter, -1) == teams.get(victim, -2):
+		return false
+	hp[victim] = maxi(hp[victim] - amount, 0)
+	return hp[victim] == 0
+
+# planter_site: index of the bomb site an alive attacker is holding "use" in, or -1. defuser_near: an alive defender holds "use" at the bomb.
+func use(planter_site: int, defuser_near: bool, delta: float) -> void:
+	if phase != LIVE:
+		return
+	if bomb == NO_BOMB and planter_site >= 0:
+		progress += delta / PLANT_TIME
+		if progress >= 1.0:
+			bomb = PLANTED
+			bomb_left = FUSE_TIME
+			bomb_site = planter_site
+			progress = 0.0
+	elif bomb == PLANTED and defuser_near:
+		progress += delta / DEFUSE_TIME
+		if progress >= 1.0:
+			bomb = DEFUSED
+			progress = 0.0
+	else:
+		progress = 0.0
+
+# Returns what just happened: "", "live", "round_over", "next_round" or "match_reset".
+func tick(delta: float) -> String:
+	match phase:
+		WARMUP:
+			if not can_start():
+				left = warmup_time
+				return ""
+			left -= delta
+			if left <= 0.0:
+				phase = LIVE
+				left = live_time
+				return "live"
+		LIVE:
+			left = maxf(left - delta, 0.0)
+			if bomb == PLANTED:
+				bomb_left -= delta
+				if bomb_left <= 0.0:
+					bomb = EXPLODED
+			if bomb == EXPLODED:
+				return _end_round(attacker_team(), "Bomb exploded")
+			if bomb == DEFUSED:
+				return _end_round(defender_team(), "Bomb defused")
+			if alive(defender_team()) == 0:
+				return _end_round(attacker_team(), "Defenders eliminated")
+			if alive(attacker_team()) == 0 and bomb != PLANTED:
+				return _end_round(defender_team(), "Attackers eliminated")
+			if left <= 0.0 and bomb == NO_BOMB:
+				return _end_round(defender_team(), "Time ran out")
+		OVER:
+			left -= delta
+			if left <= 0.0:
+				if match_over:
+					wins = [0, 0]
+					round_no = 1
+					match_over = false
+					start_round()
+					return "match_reset"
+				round_no += 1
+				start_round()
+				return "next_round"
+	return ""
+
+func _end_round(winner: int, reason: String) -> String:
+	phase = OVER
+	left = over_time
+	last_winner = winner
+	wins[winner] += 1
+	message = "%s wins: %s" % [TEAM_NAMES[winner], reason]
+	if wins[winner] >= WINS_NEEDED:
+		match_over = true
+		message = "%s wins the match! (%s)" % [TEAM_NAMES[winner], reason]
+	return "round_over"
+
+func to_dict() -> Dictionary:
+	return {"phase": phase, "left": left, "round_no": round_no, "wins": wins, "teams": teams, "hp": hp, "bomb": bomb,
+		"bomb_left": bomb_left, "bomb_site": bomb_site, "bomb_pos": bomb_pos, "progress": progress, "message": message, "last_winner": last_winner, "match_over": match_over}
+
+func from_dict(d: Dictionary) -> void:
+	phase = d.phase
+	left = d.left
+	round_no = d.round_no
+	wins = d.wins.duplicate()
+	teams = d.teams.duplicate()
+	hp = d.hp.duplicate()
+	bomb = d.bomb
+	bomb_left = d.bomb_left
+	bomb_site = d.bomb_site
+	bomb_pos = d.bomb_pos
+	progress = d.progress
+	message = d.message
+	last_winner = d.last_winner
+	match_over = d.match_over

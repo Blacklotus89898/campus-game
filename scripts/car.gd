@@ -1,10 +1,10 @@
 class_name Car
 extends CharacterBody3D
 
-const MAX_SPEED := 18.0
-const MAX_REVERSE := 6.0
-const ACCEL := 9.0
-const BRAKE := 25.0
+const MAX_SPEED := 28.0
+const MAX_REVERSE := 9.0
+const ACCEL := 14.0
+const BRAKE := 35.0
 const DRAG := 1.0
 const TURN := 2.2
 const GRAVITY := 20.0

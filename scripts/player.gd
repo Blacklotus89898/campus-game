@@ -1,8 +1,8 @@
 class_name Player
 extends CharacterBody3D
 
-const WALK := 5.0
-const RUN := 9.0
+const WALK := 7.0
+const RUN := 13.0
 const GRAVITY := 20.0
 const HEIGHT := 1.8
 

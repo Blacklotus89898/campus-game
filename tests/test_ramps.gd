@@ -3,27 +3,30 @@ extends RefCounted
 func run(t) -> void:
 	var data := World.load_data()
 	var ramps := Ramps.build_all(data)
-	t.check(ramps.size() == 4, "4 ramps, got %d" % ramps.size())
+	t.check(ramps.size() == data.buildings.size() + 1, "every building has a ramp plus the stunt ramp, got %d for %d buildings" % [ramps.size(), data.buildings.size()])
 	var outlines: Array = []
+	var clipped := 0
 	for entry in data.buildings:
 		outlines.append(World.points(entry.pts))
 	for entry in data.buildings:
-		if not Ramps.KINDS.has(entry.kind):
-			continue
 		var p := Ramps.plan(entry, outlines, data.bounds)
-		t.check(not p.is_empty(), str(entry.kind) + " has a ramp")
+		t.check(not p.is_empty(), "building %d has a ramp" % int(entry.id))
 		if p.is_empty():
 			continue
 		var rise: float = p.top - p.base.y
 		var slope := rad_to_deg(atan(rise / p.length))
-		t.check(slope <= 30.0 and slope > 5.0, "%s slope %f" % [entry.kind, slope])
-		t.check(Ramps.clear(Ramps.footprint(p.base, p.up, p.length - 0.4, Ramps.WIDTH), outlines, data.bounds), "%s ramp clear of buildings" % entry.kind)
+		t.check(slope <= 41.0 and slope > 5.0, "building %d slope %f" % [int(entry.id), slope])
+		t.check(Ramps.clear(Ramps.footprint(p.base, p.up, 8.0, Ramps.WIDTH), outlines, data.bounds), "building %d ramp entrance is on open ground" % int(entry.id))
+		if not Ramps.clear(Ramps.footprint(p.base, p.up, p.length - 0.4, Ramps.WIDTH), outlines, data.bounds):
+			clipped += 1
 		var top_end: Vector2 = Vector2(p.base.x, p.base.z) + p.up * p.length
 		var inside := false
 		for o: PackedVector2Array in outlines:
 			if Geometry2D.is_point_in_polygon(top_end + p.up * 1.0, o):
 				inside = true
-		t.check(inside, "%s ramp ends at its roof" % entry.kind)
+		t.check(inside, "building %d ramp ends at its roof" % int(entry.id))
+
+	t.check(clipped <= 6, "at most 6 ramps clip a neighbour, got %d" % clipped)
 
 	# Geometry: a ray down the middle hits the slope at half height.
 	var w := Ramps.wedge("T", Vector3(0, 0, 0), Vector2(1, 0), 20.0, 6.0, 8.0)

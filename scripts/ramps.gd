@@ -3,9 +3,8 @@ extends RefCounted
 ## Wedge ramps up to the flat roofs of three low buildings, plus one stunt ramp near the spawn.
 ## Everything is computed from the map data, so every peer builds the same ramps.
 
-const SLOPE_DEG := 20.0
+const SLOPES: Array[float] = [20.0, 27.0, 35.0, 40.0] # gentlest that fits; tall buildings need the steeper ones
 const WIDTH := 6.0
-const KINDS: Array[String] = ["arts", "museum", "library_low"]
 # Outward directions to try, in order. The portico is on the south (+Z) side of arts and museum.
 const SIDES: Array[Vector2] = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, -1), Vector2(0, 1)]
 const STUNT_BASE := Vector3(34, 0, 19) # on the main street, just past the yellow car
@@ -43,12 +42,12 @@ static func footprint(base: Vector3, up: Vector2, length: float, width: float) -
 	return PackedVector2Array([low + side, low - side, high - side, high + side])
 
 # Furthest outline point in direction `out`, across the building's middle line.
-static func edge_point(outline: PackedVector2Array, out: Vector2) -> Vector2:
+static func edge_point(outline: PackedVector2Array, out: Vector2, shift := 0.0) -> Vector2:
 	var box := Rect2(outline[0], Vector2.ZERO)
 	for p in outline:
 		box = box.expand(p)
-	var mid := box.get_center()
-	var best := mid
+	var mid := box.get_center() + Vector2(-out.y, out.x) * shift
+	var best := Vector2.INF
 	var best_dot := -INF
 	for i in outline.size():
 		var a := outline[i]
@@ -85,18 +84,34 @@ static func plan(entry: Dictionary, outlines: Array, bounds: Array) -> Dictionar
 	var outline := World.points(entry.pts)
 	var top := roof_top(outline, entry.h)
 	var front_side: bool = entry.kind == "arts" or entry.kind == "museum"
-	for out in SIDES:
-		if front_side and out == Vector2(0, 1):
-			continue
-		var edge := edge_point(outline, out)
-		var ground := World.height(edge.x, edge.y)
-		var length := (top - ground) / tan(deg_to_rad(SLOPE_DEG))
-		var base2 := edge + out * length
-		var base := Vector3(base2.x, World.height(base2.x, base2.y), base2.y)
-		var up := -out
-		var shape := footprint(base, up, length - 0.4, WIDTH) # stops short of the wall; the top end touches it
-		if clear(shape, outlines, bounds):
-			return {"name": "Ramp" + str(entry.kind).replace("_", "").capitalize(), "base": base, "up": up, "length": length, "top": top}
+	var ramp_name := "Ramp" + (str(entry.kind).replace("_", "").capitalize() if entry.kind != "" else str(int(entry.id)))
+	# Strict first: the whole ramp on open ground. Last resort: only the entrance has to be (the ramp may clip a neighbour).
+	for strict in [true, false]:
+		for slope in SLOPES:
+			for out in SIDES:
+				if front_side and out == Vector2(0, 1):
+					continue
+				for shift in [0.0, 6.0, -6.0, 12.0, -12.0]:
+					var found := _try(outline, out, shift, top, slope, outlines, bounds, ramp_name, strict)
+					if not found.is_empty():
+						return found
+	return {}
+
+static func _try(outline: PackedVector2Array, out: Vector2, shift: float, top: float, slope: float, outlines: Array, bounds: Array, ramp_name: String, strict: bool) -> Dictionary:
+	if true:
+		if true:
+			var edge := edge_point(outline, out, shift)
+			if not edge.is_finite():
+				return {}
+			var ground := World.height(edge.x, edge.y)
+			var length := (top - ground) / tan(deg_to_rad(slope))
+			var base2 := edge + out * length
+			var base := Vector3(base2.x, World.height(base2.x, base2.y), base2.y)
+			var up := -out
+			var shape := footprint(base, up, length - 0.4, WIDTH) # stops short of the wall; the top end touches it
+			var entrance := footprint(base, up, 8.0, WIDTH)
+			if clear(shape if strict else entrance, outlines, bounds):
+				return {"name": ramp_name, "base": base, "up": up, "length": length, "top": top}
 	return {}
 
 static func build_all(data: Dictionary) -> Array[StaticBody3D]:
@@ -105,11 +120,9 @@ static func build_all(data: Dictionary) -> Array[StaticBody3D]:
 		outlines.append(World.points(entry.pts))
 	var out: Array[StaticBody3D] = []
 	for entry in data.buildings:
-		if not KINDS.has(entry.kind):
-			continue
 		var p := plan(entry, outlines, data.bounds)
 		if p.is_empty():
-			push_warning("no room for a ramp to " + str(entry.kind))
+			push_warning("no room for a ramp to building %d" % int(entry.id))
 			continue
 		out.append(wedge(p.name, p.base, p.up, p.length, WIDTH, p.top))
 	var start := STUNT_BASE

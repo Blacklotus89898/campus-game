@@ -6,10 +6,10 @@ func run(t) -> void:
 	var s := 0.0
 	for i in 600:
 		s = Car.next_speed(s, 1.0, false, DT)
-	t.check(is_equal_approx(s, 18.0), "max speed")
+	t.check(is_equal_approx(s, Car.MAX_SPEED), "max speed")
 	for i in 600:
 		s = Car.next_speed(s, -1.0, false, DT)
-	t.check(is_equal_approx(s, -6.0), "max reverse")
+	t.check(is_equal_approx(s, -Car.MAX_REVERSE), "max reverse")
 	s = 10.0
 	for i in 600:
 		s = Car.next_speed(s, 1.0, true, DT)
