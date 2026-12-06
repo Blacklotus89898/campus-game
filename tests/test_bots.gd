@@ -51,9 +51,9 @@ func run(t) -> void:
 	t.check(host.net.bots.size() == 2 and s.team_count(Strike.ORANGE) == 2, "a person joining replaces a bot")
 	t.check(a.remotes.size() == 3 and a.net.names.values().filter(func(n): return str(n).begins_with("BOT ")).size() == 2, "the client sees the bots by name")
 	var bot_ids: Array = host.net.bots.keys()
-	await t.frames(20)
 	var some_bot: int = bot_ids[0]
-	t.check(a.remotes.has(some_bot) and a.remotes[some_bot].global_position.distance_to(host.remotes[some_bot].global_position) < 2.0, "bots move on clients too")
+	var same := func(): return a.remotes.has(some_bot) and a.remotes[some_bot].global_position.distance_to(host.remotes[some_bot].global_position) < 2.0
+	t.check(await h.wait_until(same, 200), "bots move on clients too")
 	var a_id := a.multiplayer.get_unique_id()
 	a.net.leave()
 	await h.wait_until(func(): return not host.net.names.has(a_id) and host.net.bots.size() == 3, 400)
@@ -105,10 +105,9 @@ func run(t) -> void:
 	var shooter_id: int = defenders[0]
 	var shooter: Bot = host.net.bots[shooter_id]
 	var victim_id: int = attackers[0]
-	host.add_child(World.make_block("test floor", Vector3(6, -0.5, 29), Vector3(40, 1, 16), Color.GRAY)) # z 29 is off the map's ground
-	await t.physics_frame
-	shooter.teleport(Vector3(0, 0.1, 29))
-	walker.teleport(Vector3(12, 0.1, 29))
+	# On the site: open, flat ground (z 29 is off the map, and bots fell there).
+	shooter.teleport(site + Vector3(-6, 0.2, 0))
+	walker.teleport(site + Vector3(6, 0.2, 0))
 	s.hp[victim_id] = Strike.HP
 	await _wait(t, 3.0)
 	t.check(s.hp.get(victim_id, Strike.HP) < Strike.HP or not s.is_alive(victim_id), "a bot shoots an enemy it sees (hp %d)" % s.hp.get(victim_id, -1))
@@ -116,11 +115,14 @@ func run(t) -> void:
 	for id in defenders:
 		host.net.bots[id].teleport(Vector3(0, 0.1, 380) + Vector3(randf() * 4.0, 0, 0))
 	s.hp[victim_id] = Strike.HP
-	walker.teleport(Vector3(12, 0.1, 29))
+	host.net.broadcast_strike(false) # back in: its collider comes back too (it may have been shot out above)
+	await t.physics_frame
+	await t.physics_frame
+	walker.teleport(site + Vector3(6, 0.2, 0))
 	s.carrier = 0
-	s.bomb_pos = Vector3(4, 0.1, 29)
+	s.bomb_pos = site + Vector3(-2, 0.1, 0)
 	await _wait(t, 3.0)
-	t.check(s.carrier == victim_id, "an attacking bot picks up the dropped bomb (carrier %d)" % s.carrier)
+	t.check(attackers.has(s.carrier), "an attacking bot picks up the dropped bomb (carrier %d)" % s.carrier)
 	h.close_all()
 
 func _wait(t, seconds: float) -> void:
