@@ -1,0 +1,3 @@
+# Credits
+
+Map data (c) OpenStreetMap contributors, ODbL: https://www.openstreetmap.org/copyright
