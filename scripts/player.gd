@@ -56,6 +56,7 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	if puppet:
+		tick(delta)
 		global_position = global_position.lerp(net_pos, 0.35)
 		rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
 	elif active:

@@ -19,6 +19,11 @@ var toast := Label.new()
 var toast_left := 0.0
 var net := NetSession.new()
 var local_color := 0 # palette index
+var hopper := Paint.Hopper.new() # local copy, for the HUD and quick refusal
+var splats: Array[MeshInstance3D] = []
+var flash := ColorRect.new()
+var crosshair := Label.new()
+var hopper_label := Label.new()
 var remotes: Dictionary = {} # peer id -> Player
 
 func _ready() -> void:
@@ -61,7 +66,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click paint    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -77,9 +82,79 @@ func _add_light_and_hud() -> void:
 	toast.add_theme_color_override("font_color", Color(1, 0.9, 0.4))
 	toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60)
 	hud.add_child(toast)
+	flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flash.color = Color(0, 0, 0, 0)
+	hud.add_child(flash)
+	crosshair.text = "+"
+	crosshair.add_theme_font_size_override("font_size", 30)
+	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	hud.add_child(crosshair)
+	hopper_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	hud.add_child(hopper_label)
 	roster.position = Vector2(12, 52)
 	hud.add_child(roster)
 	add_child(hud)
+
+func _roster_lines() -> Array:
+	var lines := []
+	for id in net.names:
+		lines.append("%s  %d" % [net.names[id], net.scores.get(id, 0)])
+	return lines
+
+# Fire at the crosshair (the middle of the screen). Only on foot.
+func try_fire() -> bool:
+	if local_car != null or not player.can_shoot() or not hopper.try_fire(NetSession.now()):
+		return false
+	net.request_fire(camera.global_position, -camera.global_transform.basis.z)
+	return true
+
+func player_of(id: int) -> Player:
+	return player if id == multiplayer.get_unique_id() else remotes.get(id)
+
+func id_of(p: Player) -> int:
+	if p == player:
+		return multiplayer.get_unique_id()
+	for id in remotes:
+		if remotes[id] == p:
+			return id
+	return 0
+
+func show_shot(shooter: int, to: Vector3, color: Color) -> void:
+	var from_player := player_of(shooter)
+	if from_player == null:
+		return
+	var from := from_player.global_position + Vector3.UP * 1.4
+	var length := from.distance_to(to)
+	if length < 0.1:
+		return
+	var tracer := World.make_mesh(Vector3(0.08, 0.08, length), color)
+	tracer.material_override = null
+	add_child(tracer)
+	tracer.global_position = (from + to) / 2
+	tracer.look_at(to, Vector3.UP if absf((to - from).normalized().y) < 0.99 else Vector3.RIGHT)
+	get_tree().create_timer(0.15).timeout.connect(tracer.queue_free)
+
+func add_splat(pos: Vector3, normal: Vector3, color: Color) -> void:
+	var disc := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.6
+	mesh.bottom_radius = 0.6
+	mesh.height = 0.02
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	mesh.material = material
+	disc.mesh = mesh
+	add_child(disc)
+	var up := normal.normalized()
+	var side := up.cross(Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD).normalized()
+	disc.global_transform = Transform3D(Basis(side, up, side.cross(up)), pos + up * 0.03)
+	splats.append(disc)
+	while splats.size() > Paint.MAX_SPLATS:
+		splats.pop_front().queue_free()
+
+func on_local_hit(color: Color) -> void:
+	flash.color = Color(color.r, color.g, color.b, 0.7)
 
 func notify(text: String) -> void:
 	toast.text = text
@@ -90,8 +165,11 @@ func _physics_process(delta: float) -> void:
 	toast.visible = toast_left > 0.0
 	player.view_yaw = camera.yaw
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
-	roster.text = net.status() + ("
-" + ", ".join(net.names.values()) if not net.names.is_empty() else "")
+	roster.text = net.status() + ("\n" + "\n".join(_roster_lines()) if not net.names.is_empty() else "")
+	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
+	hopper_label.text = "Paint: " + "o".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
+	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		try_fire()
 	if Input.is_action_just_pressed("interact"):
 		interact()
 

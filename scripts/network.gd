@@ -15,6 +15,9 @@ var bind_ip := "*"
 var local_name := "Player"
 var names: Dictionary = {} # id -> name
 var colors: Dictionary = {} # id -> palette index
+var scores: Dictionary = {} # id -> points
+var hoppers: Dictionary = {} # host: id -> Paint.Hopper
+var gate := Paint.ScoreGate.new() # host
 var ready_peers: Array[int] = []
 var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
 var address := ""
@@ -66,6 +69,9 @@ func leave() -> void:
 		game.remove_remote(id)
 	names.clear()
 	colors.clear()
+	scores.clear()
+	hoppers.clear()
+	gate = Paint.ScoreGate.new()
 	ready_peers.clear()
 	states.clear()
 	for c in game.cars:
@@ -206,6 +212,8 @@ func _on_peer_left(id: int) -> void:
 		return
 	ready_peers.erase(id) # first, so nothing is sent to the peer that left
 	states.erase(id)
+	hoppers.erase(id)
+	scores.erase(id)
 	for i in game.cars.size():
 		if game.cars[i].driver == id:
 			set_driver(i, 0)
@@ -214,6 +222,77 @@ func _on_peer_left(id: int) -> void:
 	game.remove_remote(id)
 	for other in ready_peers:
 		_rpc_left.rpc_id(other, id)
+
+# --- paintball ---------------------------------------------------------------
+
+static func now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+func request_fire(from: Vector3, dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_fire(1, from, dir)
+	elif is_online():
+		_rpc_fire.rpc_id(1, from, dir)
+
+@rpc("any_peer", "reliable")
+func _rpc_fire(from: Vector3, dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_fire(multiplayer.get_remote_sender_id(), from, dir)
+
+# The host decides everything. Returns true if the shot was fired.
+func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
+	var shooter := game.player_of(sender)
+	if shooter == null or (sender != 1 and not ready_peers.has(sender)):
+		return false
+	if not shooter.can_shoot() or not from.is_finite() or not dir.is_finite() or dir.length() < 0.5:
+		return false
+	var on_foot: bool = game.local_car == null if sender == 1 else (states.has(sender) and states[sender][3] == -1)
+	if not on_foot:
+		return false
+	var where: Vector3 = shooter.global_position if sender == 1 else states[sender][1]
+	if where.distance_to(from) > Paint.MAX_ORIGIN_DISTANCE:
+		return false
+	if not hoppers.has(sender):
+		hoppers[sender] = Paint.Hopper.new()
+	if not hoppers[sender].try_fire(at):
+		return false
+	var query := PhysicsRayQueryParameters3D.create(from, from + dir.normalized() * Paint.RANGE)
+	query.exclude = [shooter.get_rid()]
+	var hit := game.get_world_3d().direct_space_state.intersect_ray(query)
+	var to: Vector3 = hit.position if not hit.is_empty() else query.to
+	var normal: Vector3 = hit.normal if not hit.is_empty() else Vector3.UP
+	var victim := 0
+	if not hit.is_empty() and hit.collider is Player:
+		victim = game.id_of(hit.collider)
+	var scored := victim != 0 and gate.try_score(victim, at)
+	if scored:
+		scores[sender] = scores.get(sender, 0) + 1
+	for id in ready_peers:
+		_rpc_shot.rpc_id(id, sender, to, normal, victim if scored else 0, scores.get(sender, 0))
+	apply_shot(sender, to, normal, victim if scored else 0, scores.get(sender, 0))
+	return true
+
+@rpc("authority", "reliable")
+func _rpc_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int) -> void:
+	apply_shot(shooter, to, normal, victim, score)
+
+func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int) -> void:
+	scores[shooter] = score
+	var color := color_of(shooter)
+	game.show_shot(shooter, to, color)
+	if victim != 0:
+		var target := game.player_of(victim)
+		if target != null:
+			target.hit_by(color)
+		if victim == multiplayer.get_unique_id():
+			game.on_local_hit(color)
+	else:
+		game.add_splat(to, normal, color)
+
+func color_of(id: int) -> Color:
+	if id == multiplayer.get_unique_id():
+		return Palette.COLORS[Palette.clamp_index(game.local_color)]
+	return Palette.COLORS[Palette.clamp_index(colors.get(id, 0))]
 
 # --- cars --------------------------------------------------------------------
 

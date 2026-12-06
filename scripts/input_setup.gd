@@ -6,6 +6,11 @@ const KEYS := {
 }
 
 func _enter_tree() -> void:
+	if not InputMap.has_action("fire"):
+		InputMap.add_action("fire")
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("fire", click)
 	for action in KEYS:
 		if InputMap.has_action(action):
 			continue
