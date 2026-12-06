@@ -10,7 +10,6 @@ var address_edit := LineEdit.new()
 
 func _ready() -> void:
 	var box := VBoxContainer.new()
-	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	box.custom_minimum_size = Vector2(360, 0)
 	box.add_theme_constant_override("separation", 8)
 	var title := Label.new()
@@ -32,7 +31,10 @@ func _ready() -> void:
 	box.add_child(addresses)
 	message.add_theme_color_override("font_color", Color(1, 0.7, 0.3))
 	box.add_child(message)
-	menu.add_child(box)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.add_child(box)
+	menu.add_child(center)
 	add_child(menu)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
