@@ -33,6 +33,19 @@ func join(label: String, port: int) -> Game:
 	assert(game.net.join(label, "127.0.0.1", port) == OK)
 	return game
 
+# A server that accepts connections but runs no game code.
+func silent_server(label: String, port: int) -> ENetMultiplayerPeer:
+	var viewport := SubViewport.new()
+	viewport.name = label
+	tree.root.add_child(viewport)
+	tree.set_multiplayer(SceneMultiplayer.new(), NodePath("/root/" + label))
+	var peer := ENetMultiplayerPeer.new()
+	peer.set_bind_ip("127.0.0.1")
+	peer.create_server(port, 5)
+	viewport.multiplayer.multiplayer_peer = peer
+	viewports.append(viewport)
+	return peer
+
 func wait_until(cond: Callable, max_frames := 300) -> bool:
 	for i in max_frames:
 		if cond.call():

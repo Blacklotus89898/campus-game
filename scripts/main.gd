@@ -1,5 +1,7 @@
 class_name Main
 extends Node
+
+const VERSION := "0.3.4"
 ## Menu and game lifecycle.
 
 var game: Game
@@ -14,7 +16,7 @@ func _ready() -> void:
 	box.custom_minimum_size = Vector2(360, 0)
 	box.add_theme_constant_override("separation", 8)
 	var title := Label.new()
-	title.text = "Campus Game"
+	title.text = "Campus Game v" + VERSION
 	title.add_theme_font_size_override("font_size", 36)
 	box.add_child(title)
 	name_edit.text = "Player"
@@ -91,6 +93,7 @@ func _begin() -> void:
 		return
 	message.text = ""
 	game = Game.new()
+	game.name = "Game" # RPC paths must match on every machine
 	add_child(game)
 	game.net.connection_lost.connect(func(reason: String): leave(reason))
 	menu.visible = false

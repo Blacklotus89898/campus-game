@@ -19,6 +19,7 @@ var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
 var address := ""
 var connect_timeout := 10.0
 var _connecting_for := 0.0
+var _joining_for := 0.0
 var _frame := 0
 
 func _ready() -> void:
@@ -51,6 +52,7 @@ func join(player_name: String, address_text: String, port := DEFAULT_PORT) -> Er
 	local_name = clean(player_name)
 	address = address_text
 	_connecting_for = 0.0
+	_joining_for = 0.0
 	return OK
 
 func leave() -> void:
@@ -98,6 +100,14 @@ func _physics_process(delta: float) -> void:
 		return
 	if not is_online():
 		return
+	if not multiplayer.is_server() and names.is_empty():
+		_joining_for += delta
+		if _joining_for >= connect_timeout:
+			leave()
+			connection_lost.emit("Connected, but the host did not answer. Everyone must have exactly the same version of the game.")
+			return
+	else:
+		_joining_for = 0.0
 	_frame += 1
 	if _frame % STATE_EVERY != 0:
 		return

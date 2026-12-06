@@ -8,6 +8,7 @@ func run(t) -> void:
 	t.root.add_child(main)
 	t.check(main.game == null and main.menu.visible, "starts at the menu")
 	main.start_host("Tester", 17781)
+	t.check(main.game.name == "Game" and str(main.game.net.get_path()).ends_with("/Game/Net"), "game has a fixed name")
 	t.check(main.game != null and main.game.net.is_online() and not main.menu.visible, "hosting")
 	main.leave("")
 	await t.frames(2)

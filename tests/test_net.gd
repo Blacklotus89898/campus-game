@@ -82,3 +82,14 @@ func run(t) -> void:
 	t.check(not reasons.is_empty() and reasons[0].contains("Could not connect"), "timeout reported")
 	t.check(lost.net.status().begins_with("Solo"), "back to solo after failing")
 	h.close_all()
+
+	# Connected, but the host never answers (for example another version).
+	var silent := h.silent_server("Silent", 17798)
+	var shy := h.join("Shy", 17798)
+	shy.net.connect_timeout = 2.0
+	var shy_reasons: Array[String] = []
+	shy.net.connection_lost.connect(func(reason: String): shy_reasons.append(reason))
+	await h.wait_until(func(): return not shy_reasons.is_empty(), 400)
+	t.check(not shy_reasons.is_empty() and shy_reasons[0].contains("same version"), "unanswered join reported")
+	silent.close()
+	h.close_all()
