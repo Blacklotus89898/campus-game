@@ -105,7 +105,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    1-3 buy (warm-up)    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    Enter chat (Shift+Enter team)    V radio    G throw    N big map    Esc menu/settings    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    F10 leave"
+	label.text = "WASD move    Shift run/drift    Click shoot    E car    Space jump/brake    Q wall    F plant/defuse    G throw    1-5 buy    Tab scores    N map    Enter chat    V radio    Esc settings + keys"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -174,7 +174,7 @@ func _add_light_and_hud() -> void:
 	hud.add_child(marker)
 	feed.add_theme_font_size_override("font_size", 20)
 	feed.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
-	feed.position.y += 60
+	feed.position.y += 230 # below the minimap
 	feed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.add_child(feed)
 	crosshair.text = "+"
