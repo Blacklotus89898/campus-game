@@ -33,3 +33,40 @@ func run(t) -> void:
 		min_z = minf(min_z, car.position.z)
 	t.check(min_z > -29.75 and min_z < -26.0, "wall holds car, min z=%f" % min_z)
 	t.check(absf(car.speed) < 2.0, "speed drops on impact")
+
+	# Drift: heading and travel direction diverge only while drifting.
+	car.set_physics_process(false)
+	for case in [["drift", true, 15.0, false], ["normal", false, 15.0, false], ["slow drift", true, 3.0, false, 0.0], ["brake drift", true, 15.0, true]]:
+		car.position = Vector3(0, 0.1, 40)
+		car.rotation = Vector3.ZERO
+		car.velocity = Vector3.ZERO
+		car.speed = case[2]
+		car.travel = -car.global_transform.basis.z * case[2]
+		for i in 30:
+			await t.physics_frame
+			car.step(case[4] if case.size() > 4 else (0.0 if case[3] else 1.0), 1.0, case[3], DT, case[1])
+		var heading := -car.global_transform.basis.z
+		var angle := rad_to_deg(heading.angle_to(car.travel)) if car.travel.length() > 0.1 else 0.0
+		case.append(angle)
+		if case[0] == "drift":
+			t.check(angle > 20.0, "drift slides, angle=%f" % angle)
+		elif case[0] == "brake drift":
+			t.check(car.speed < case[2], "braking while drifting slows")
+		else:
+			t.check(angle < 5.0, "%s does not slide, angle=%f" % [case[0], angle])
+	car.position = Vector3(0, 0.1, 40)
+	car.rotation = Vector3.ZERO
+	car.speed = 15.0
+	car.travel = -car.global_transform.basis.z * 15.0
+	for i in 30:
+		await t.physics_frame
+		car.step(1.0, 1.0, false, DT, true)
+	for i in 120:
+		await t.physics_frame
+		car.step(1.0, 0.0, false, DT, false)
+	t.check(rad_to_deg((-car.global_transform.basis.z).angle_to(car.travel)) < 2.0, "grip returns after drifting")
+	car.speed = 10.0
+	for i in 240:
+		await t.physics_frame
+		car.step(0.0, 0.0, true, DT, true)
+	t.check(car.speed == 0.0, "full brake still stops while drifting")

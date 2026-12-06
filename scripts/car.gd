@@ -8,9 +8,15 @@ const BRAKE := 25.0
 const DRAG := 1.0
 const TURN := 2.2
 const GRAVITY := 20.0
+const GRIP := 12.0
+const SNAP_ANGLE := 0.14 # rad; below this the car just follows its heading
+const DRIFT_GRIP := 3.0
+const DRIFT_TURN := 1.2
+const DRIFT_MIN_SPEED := 6.0
 const SIZE := Vector3(2.0, 1.2, 4.0)
 
 var speed := 0.0
+var travel := Vector3.ZERO # planar velocity; lags the heading while drifting
 var driven := false
 var model := Node3D.new()
 var base_color := Color(0.15, 0.3, 0.8)
@@ -58,28 +64,37 @@ func _physics_process(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
 		speed = net_speed
 	elif driven:
-		step(Input.get_axis("back", "forward"), Input.get_axis("right", "left"), Input.is_action_pressed("brake"), delta)
+		step(Input.get_axis("back", "forward"), Input.get_axis("right", "left"), Input.is_action_pressed("brake"), delta, Input.is_action_pressed("run"))
 	else:
 		step(0.0, 0.0, true, delta)
 
 # steer: +1 turns left. Steering scales with speed and flips in reverse.
-func step(throttle: float, steer: float, braking: bool, delta: float) -> void:
+func step(throttle: float, steer: float, braking: bool, delta: float, drifting := false) -> void:
 	speed = next_speed(speed, throttle, braking, delta)
-	rotate_y(steer * TURN * clampf(speed / 6.0, -1.0, 1.0) * delta)
+	drifting = drifting and not braking and absf(speed) >= DRIFT_MIN_SPEED
+	rotate_y(steer * TURN * (DRIFT_TURN if drifting else 1.0) * clampf(speed / 6.0, -1.0, 1.0) * delta)
 	var normal := get_floor_normal() if is_on_floor() else Vector3.UP
 	var forward := (-global_transform.basis.z).slide(normal).normalized()
 	if is_on_floor() and not braking:
 		speed = clampf(speed - GRAVITY * forward.y * delta, -MAX_SPEED, MAX_SPEED)
 	if braking and is_zero_approx(speed) and is_on_floor():
 		velocity = Vector3.ZERO # parked
+		travel = Vector3.ZERO
 		return
+	var grip := DRIFT_GRIP if drifting else GRIP
+	var wanted := forward * speed
+	if braking or (not drifting and (travel.length() < 0.5 or travel.angle_to(wanted) < SNAP_ANGLE)):
+		travel = wanted # not sliding: no lag
+	else:
+		travel = travel.lerp(wanted, 1.0 - exp(-grip * delta))
 	if is_on_floor():
-		velocity = forward * speed
+		velocity = travel
 	else:
 		velocity = Vector3(forward.x * speed, velocity.y - GRAVITY * delta, forward.z * speed)
 	move_and_slide()
 	if is_on_wall():
 		speed = get_real_velocity().dot(forward)
+		travel = forward * speed
 	_tilt(normal)
 
 func _tilt(normal: Vector3) -> void:
