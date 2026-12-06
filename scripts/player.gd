@@ -76,7 +76,10 @@ func _physics_process(delta: float) -> void:
 			global_position = global_position.lerp(net_pos, 0.35)
 			rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
 	elif active:
-		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"))
+		if Chat.typing:
+			step(Vector2.ZERO, false, delta)
+		else:
+			step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"))
 
 # A position from the network: remembered, and drawn smoothly a moment later.
 func push_net(pos: Vector3, yaw: float) -> void:

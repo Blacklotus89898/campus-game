@@ -43,6 +43,13 @@ var pack_spots: Array[Vector3] = []
 var pack_nodes: Array[MeshInstance3D] = []
 var cover_plan: Array = []
 var spectate_index := 0
+var chat_edit := LineEdit.new()
+var chat_log := Label.new()
+var chat_lines: Array = [] # [time, text]
+var chat_team := false
+var radio_label := Label.new()
+var radio_open := false
+var _radio_block := 0.0
 var _last_bomb := 0
 var bomb_mark := MeshInstance3D.new()
 var _using := false
@@ -91,7 +98,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    1-3 buy (warm-up)    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    1-3 buy (warm-up)    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    Enter chat (Shift+Enter team)    V radio    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -115,6 +122,29 @@ func _add_light_and_hud() -> void:
 	status.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
 	status.position.y -= 60
 	hud.add_child(status)
+	chat_log.add_theme_font_size_override("font_size", 18)
+	chat_log.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	chat_log.position.y -= 230
+	hud.add_child(chat_log)
+	chat_edit.custom_minimum_size = Vector2(520, 0)
+	chat_edit.max_length = Chat.MAX_LENGTH
+	chat_edit.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	chat_edit.position.y -= 110
+	chat_edit.visible = false
+	chat_edit.text_submitted.connect(func(text: String): send_chat(text))
+	chat_edit.gui_input.connect(func(e: InputEvent):
+		if e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE:
+			close_chat()
+			chat_edit.accept_event())
+	hud.add_child(chat_edit)
+	radio_label.add_theme_font_size_override("font_size", 20)
+	radio_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	var radio_text := "RADIO (1-6, V to close)"
+	for i in Chat.RADIO.size():
+		radio_text += "\n%d  %s" % [i + 1, Chat.RADIO[i]]
+	radio_label.text = radio_text
+	radio_label.visible = false
+	hud.add_child(radio_label)
 	round_label.add_theme_font_size_override("font_size", 26)
 	round_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 10)
 	hud.add_child(round_label)
@@ -391,6 +421,13 @@ func strike_banner_text() -> String:
 		return "Round %d starts in %d" % [s.round_no, ceili(s.left)]
 	return ""
 
+# "A 34 m  B 80 m": how far the bomb sites are (they are hard to find on a big campus).
+func site_distances_text(from: Vector3) -> String:
+	var parts: Array[String] = []
+	for i in sites.size():
+		parts.append("%s %d m" % ["ABCDEFGH"[i], roundi(Vector2(from.x, from.z).distance_to(Vector2(sites[i].x, sites[i].z)))])
+	return "  ".join(parts)
+
 func strike_status_text() -> String:
 	var s := net.strike
 	var me := multiplayer.get_unique_id()
@@ -400,6 +437,8 @@ func strike_status_text() -> String:
 	var line := "%s %s   HP %d" % [Strike.TEAM_NAMES[s.teams[me]], role, s.hp.get(me, 0)]
 	if not s.is_alive(me) and s.phase != Strike.WARMUP:
 		line += "   (out until next round)"
+	var eye: Node3D = local_car if local_car != null else (camera.target if camera.target != null else player)
+	line += "   " + site_distances_text(eye.global_position)
 	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
 	if s.phase == Strike.WARMUP:
 		var menu: Array[String] = []
@@ -538,6 +577,59 @@ func add_feed(text: String, mine: bool) -> void:
 func on_local_hit(color: Color) -> void:
 	flash.color = Color(color.r, color.g, color.b, 0.5)
 
+# --- chat ----------------------------------------------------------------------
+
+func open_chat(team: bool) -> void:
+	chat_team = team and net.strike_mode
+	chat_edit.placeholder_text = "Team message (Enter to send, Esc to cancel)" if chat_team else "Message to everyone (Enter to send, Esc to cancel)"
+	chat_edit.text = ""
+	chat_edit.visible = true
+	Chat.typing = true
+	chat_edit.call_deferred("grab_focus")
+
+func close_chat() -> void:
+	chat_edit.visible = false
+	chat_edit.release_focus()
+	Chat.typing = false
+
+func send_chat(text: String) -> void:
+	if Chat.clean(text) != "":
+		net.request_chat(text, chat_team)
+	close_chat()
+
+func add_chat(line: String) -> void:
+	chat_lines.append([NetSession.now(), line])
+	while chat_lines.size() > Chat.MAX_LINES:
+		chat_lines.pop_front()
+	_refresh_chat()
+
+func _refresh_chat() -> void:
+	var shown: Array[String] = []
+	for entry in chat_lines:
+		if Chat.typing or NetSession.now() - entry[0] < Chat.SHOW_TIME:
+			shown.append(entry[1])
+	chat_log.text = "\n".join(shown)
+
+func send_radio(index: int) -> void:
+	if index >= 0 and index < Chat.RADIO.size():
+		net.request_chat(Chat.RADIO[index], true)
+	radio_open = false
+	radio_label.visible = false
+	_radio_block = 0.25
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo) or Chat.typing:
+		return
+	if event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+		open_chat(event.shift_pressed)
+		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_V:
+		radio_open = not radio_open
+		radio_label.visible = radio_open
+	elif radio_open and event.keycode >= KEY_1 and event.keycode <= KEY_6:
+		send_radio(event.keycode - KEY_1)
+		get_viewport().set_input_as_handled()
+
 func notify(text: String) -> void:
 	toast.text = text
 	toast_left = 5.0
@@ -549,7 +641,7 @@ func _physics_process(delta: float) -> void:
 	if feed_left == 0.0 and not feed_lines.is_empty():
 		feed_lines.clear()
 		feed.text = ""
-	if Input.is_action_just_pressed("mute"):
+	if not Chat.typing and Input.is_action_just_pressed("mute"):
 		notify("Sound off" if sfx.toggle_mute() else "Sound on")
 	if net.strike_mode:
 		var s := net.strike
@@ -579,20 +671,23 @@ func _physics_process(delta: float) -> void:
 		status.text = strike_status_text()
 	else:
 		round_label.text = "Round %d   %s" % [net.round.number, Round.clock_text(net.round.left)] if net.round.phase == Round.RUNNING else "Round %d" % net.round.number
-	var want_use := Input.is_action_pressed("use")
+	_refresh_chat()
+	_radio_block = maxf(_radio_block - delta, 0.0)
+	var keys := not Chat.typing # typing a message: keys type, they do not act
+	var want_use := keys and Input.is_action_pressed("use")
 	if want_use != _using:
 		_using = want_use
 		net.request_use(want_use)
 	for i in 3:
-		if Input.is_action_just_pressed("buy%d" % (i + 1)) and net.strike_mode:
+		if Input.is_action_just_pressed("buy%d" % (i + 1)) and keys and net.strike_mode and not radio_open and _radio_block == 0.0:
 			net.request_buy(i)
-	if Input.is_action_just_pressed("wall"):
+	if keys and Input.is_action_just_pressed("wall"):
 		place_wall()
-	if Input.is_action_just_pressed("team") and net.strike_mode:
+	if keys and Input.is_action_just_pressed("team") and net.strike_mode:
 		net.request_team(1 - net.strike.teams.get(multiplayer.get_unique_id(), 0))
 	banner.text = banner_text()
 	banner.visible = banner.text != ""
-	scoreboard.visible = Input.is_action_pressed("scores") or banner.visible
+	scoreboard.visible = (keys and Input.is_action_pressed("scores")) or banner.visible
 	if scoreboard.visible:
 		scoreboard.text = "SCOREBOARD\n" + (strike_scoreboard_text() if net.strike_mode else scoreboard_text())
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
@@ -601,7 +696,7 @@ func _physics_process(delta: float) -> void:
 		cycle_spectate()
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		try_fire()
-	if Input.is_action_just_pressed("interact"):
+	if keys and Input.is_action_just_pressed("interact"):
 		interact()
 
 func interact() -> void:

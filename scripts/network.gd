@@ -26,6 +26,7 @@ var using: Dictionary = {} # host: id -> holding the use key
 var walls: Array = [] # [pos, yaw] of every wall in the world
 var wall_counts: Dictionary = {} # host: id -> walls placed this round
 var _strike_sync := 0.0
+var chat_gate := Chat.Gate.new()
 var ping_ms := -1.0 # client: round trip to the host, smoothed; -1 until measured
 var _ping_timer := 0.0
 const PING_EVERY := 2.0
@@ -541,6 +542,47 @@ func host_check_packs(delta: float) -> void:
 @rpc("authority", "reliable")
 func _rpc_packs(flags: Array) -> void:
 	game.show_packs(flags)
+
+# --- chat ----------------------------------------------------------------------
+
+func request_chat(text: String, team_only := false) -> void:
+	if multiplayer.is_server():
+		host_chat(1, text, team_only)
+	elif is_online():
+		_rpc_chat_send.rpc_id(1, text, team_only)
+	else:
+		var clean := Chat.clean(text)
+		if clean != "":
+			apply_chat(multiplayer.get_unique_id(), clean, false)
+
+@rpc("any_peer", "reliable")
+func _rpc_chat_send(text: String, team_only: bool) -> void:
+	if multiplayer.is_server():
+		host_chat(multiplayer.get_remote_sender_id(), text, team_only)
+
+# Host: clean, limit, then pass on (team chat only to the sender's team in Strike).
+func host_chat(sender: int, text: String, team_only := false, at := now()) -> bool:
+	if sender != 1 and not ready_peers.has(sender):
+		return false
+	var clean := Chat.clean(text)
+	if clean == "" or not chat_gate.try_send(sender, at):
+		return false
+	var team := team_only and strike_mode and strike.teams.has(sender)
+	for id in ready_peers:
+		if team and strike.teams.get(id, -1) != strike.teams[sender]:
+			continue
+		_rpc_chat.rpc_id(id, sender, clean, team)
+	if not team or strike.teams.get(1, -1) == strike.teams[sender]:
+		apply_chat(sender, clean, team)
+	return true
+
+@rpc("authority", "reliable")
+func _rpc_chat(sender: int, text: String, team: bool) -> void:
+	apply_chat(sender, text, team)
+
+func apply_chat(sender: int, text: String, team: bool) -> void:
+	var who: String = names.get(sender, local_name if sender == multiplayer.get_unique_id() else "?")
+	game.add_chat(("[TEAM] " if team else "") + who + ": " + text)
 
 # --- walls ---------------------------------------------------------------------
 

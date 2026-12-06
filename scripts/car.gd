@@ -81,6 +81,8 @@ func _physics_process(delta: float) -> void:
 			global_position = global_position.lerp(net_pos, 0.35)
 			rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
 		speed = net_speed
+	elif driven and Chat.typing:
+		step(0.0, 0.0, false, delta)
 	elif driven:
 		step(Input.get_axis("back", "forward"), Input.get_axis("right", "left"), Input.is_action_pressed("brake"), delta, Input.is_action_pressed("run"))
 	else:
