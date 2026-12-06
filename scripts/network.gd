@@ -50,6 +50,7 @@ var version := "" # the game version (Main.VERSION); peers must match
 var verified: Array[int] = [] # host: peers whose version matched
 var last_ok: Dictionary = {} # host: id -> [time, position] of the last accepted state
 var corrections: Dictionary = {} # host: id -> times a move was refused (for logs and tests)
+var free_weapons: Dictionary = {} # outside Strike: id -> weapon, free to switch
 const REJOIN_TIME := 180.0 # s the host remembers a player who dropped
 var departed: Dictionary = {} # host: name -> what to give back if they rejoin
 var party := Party.new() # free-mode rules: paintball, king of the hill, tag
@@ -310,6 +311,7 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 	_rpc_round.rpc_id(id, round.phase, round.left, round.number, scores, false)
 	if not strike_mode:
 		_rpc_party.rpc_id(id, party.to_array())
+		_rpc_weapons.rpc_id(id, free_weapons)
 		if back.has("score"):
 			broadcast_round(false) # everyone sees the restored score
 	for w in walls:
@@ -368,6 +370,7 @@ func _on_peer_left(id: int) -> void:
 	scores.erase(id)
 	using.erase(id)
 	party.forget(id)
+	free_weapons.erase(id)
 	if strike_mode:
 		strike.remove_player(id)
 		broadcast_strike(false)
@@ -503,6 +506,14 @@ func broadcast_party() -> void:
 	for id in ready_peers:
 		_rpc_party.rpc_id(id, state)
 	apply_party(state)
+
+@rpc("authority", "reliable")
+func _rpc_weapons(all: Dictionary) -> void:
+	apply_weapons(all)
+
+func apply_weapons(all: Dictionary) -> void:
+	free_weapons = all.duplicate()
+	game.on_weapons()
 
 @rpc("authority", "reliable")
 func _rpc_party(state: Array) -> void:
@@ -743,9 +754,22 @@ func _rpc_buy(want: int) -> void:
 	if multiplayer.is_server():
 		host_buy(multiplayer.get_remote_sender_id(), want)
 
+# The weapon a player holds: bought in Strike, picked freely in the other modes.
+func weapon_of(id: int) -> int:
+	return strike.weapon.get(id, Weapon.PISTOL) if strike_mode else free_weapons.get(id, Weapon.PISTOL)
+
 func host_buy(sender: int, want: int) -> bool:
-	if not strike_mode or (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)):
+	if sender != 1 and not ready_peers.has(sender) and not bots.has(sender):
 		return false
+	if not strike_mode:
+		if not Weapon.valid(want) or free_weapons.get(sender, Weapon.PISTOL) == want:
+			return false
+		free_weapons[sender] = want
+		hoppers.erase(sender)
+		for id in ready_peers:
+			_rpc_weapons.rpc_id(id, free_weapons)
+		apply_weapons(free_weapons)
+		return true
 	if not strike.buy(sender, want):
 		return false
 	hoppers.erase(sender)
@@ -1009,14 +1033,14 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 	var where: Vector3 = shooter.global_position if sender == 1 else states[sender][1]
 	if where.distance_to(from) > Paint.MAX_ORIGIN_DISTANCE:
 		return false
-	var weapon_id: int = strike.weapon.get(sender, Weapon.PISTOL) if strike_mode else Weapon.PISTOL
+	var weapon_id: int = weapon_of(sender)
 	var def := Weapon.get_def(weapon_id)
 	if not hoppers.has(sender) or hoppers[sender].weapon != weapon_id:
 		hoppers[sender] = Paint.Hopper.new(weapon_id)
 	if not hoppers[sender].try_fire(at):
 		return false
 	var moving := pos_at(sender, at, where).distance_to(pos_at(sender, at - 0.25, where)) > 1.0
-	var spread: float = (def.spread + (def.move_spread if moving else 0.0)) * (Paint.AIM_SPREAD if aiming else 1.0)
+	var spread := Weapon.spread_of(weapon_id, moving, aiming)
 	var eye := where + Vector3.UP * 1.4
 	# Lag compensation: put the other players where the shooter saw them, shoot every pellet, put them back.
 	var moved := {}

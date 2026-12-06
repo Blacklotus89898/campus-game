@@ -105,6 +105,8 @@ func run(t) -> void:
 	var shooter_id: int = defenders[0]
 	var shooter: Bot = host.net.bots[shooter_id]
 	var victim_id: int = attackers[0]
+	host.add_child(World.make_block("test floor", Vector3(6, -0.5, 29), Vector3(40, 1, 16), Color.GRAY)) # z 29 is off the map's ground
+	await t.physics_frame
 	shooter.teleport(Vector3(0, 0.1, 29))
 	walker.teleport(Vector3(12, 0.1, 29))
 	s.hp[victim_id] = Strike.HP

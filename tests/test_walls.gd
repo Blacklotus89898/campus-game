@@ -17,7 +17,7 @@ func run(t) -> void:
 		await t.physics_frame
 		p.step(Vector2.ZERO, false, 1.0 / 60, i == 0)
 		max_y = maxf(max_y, p.position.y)
-	t.check(max_y > 0.4 and max_y < 1.2, "a small jump, peak %f m" % max_y)
+	t.check(max_y > 0.9 and max_y < 1.3, "a jump of about 1.1 m, peak %f m" % max_y)
 	p.frozen = true
 	await t.frames(20)
 	var base := p.position.y

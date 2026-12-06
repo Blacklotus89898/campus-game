@@ -192,6 +192,7 @@ func _add_light_and_hud() -> void:
 	hud.add_child(scoreboard)
 	add_child(sfx)
 	player.jumped.connect(func(): sfx.play("jump"))
+	player.mantled.connect(func(): sfx.play("step"))
 	marker.text = "x"
 	marker.add_theme_font_size_override("font_size", 40)
 	marker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -569,7 +570,12 @@ func show_packs(flags: Array) -> void:
 		pack_nodes[i].visible = i < flags.size() and flags[i]
 
 func _my_weapon() -> int:
-	return net.strike.weapon.get(multiplayer.get_unique_id(), Weapon.PISTOL) if net.strike_mode else Weapon.PISTOL
+	return net.weapon_of(multiplayer.get_unique_id())
+
+# Free modes: someone switched weapon (the hopper follows on the next shot).
+func on_weapons() -> void:
+	if hopper.weapon != _my_weapon():
+		hopper = Paint.Hopper.new(_my_weapon())
 
 # Where this player starts a Strike round: attackers on the main street, defenders between the two bomb sites.
 func team_spawn(s: Strike, id: int) -> Vector3:
@@ -734,7 +740,9 @@ func hill_spots() -> Array[Vector3]:
 static func help_text(strike: bool) -> String:
 	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    "
 	if strike:
-		keys += "Q wall    F plant/defuse    G throw    1-5 buy    V radio    "
+		keys += "Q wall    F plant/defuse    G throw    1-7 buy    V radio    "
+	else:
+		keys += "1-5 weapon    "
 	return keys + "Tab scores    N map    Enter chat    Esc settings + keys"
 
 func party_status_text() -> String:
@@ -820,8 +828,8 @@ func strike_status_text() -> String:
 		var menu: Array[String] = []
 		for i in Weapon.TABLE.size():
 			menu.append("%d %s%s" % [i + 1, Weapon.TABLE[i].name, "" if Weapon.TABLE[i].price == 0 else " $" + str(Weapon.TABLE[i].price)])
-		menu.append("4 Smoke $%d" % Strike.UTILITY_PRICES[Strike.SMOKE])
-		menu.append("5 Flash $%d" % Strike.UTILITY_PRICES[Strike.FLASH])
+		menu.append("%d Smoke $%d" % [Strike.BUY_SMOKE + 1, Strike.UTILITY_PRICES[Strike.SMOKE]])
+		menu.append("%d Flash $%d" % [Strike.BUY_FLASH + 1, Strike.UTILITY_PRICES[Strike.FLASH]])
 		line += "\nBUY: " + "   ".join(menu)
 	if s.bomb == Strike.PLANTED:
 		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
@@ -899,11 +907,13 @@ func try_fire() -> bool:
 		return false
 	net.request_fire(camera.global_position, -camera.global_transform.basis.z, camera.aiming)
 	# Recoil: the view kicks up a little (less when aiming).
-	camera.pitch = clampf(camera.pitch - RECOIL * (0.5 if camera.aiming else 1.0), FollowCamera.MIN_PITCH, FollowCamera.MAX_PITCH)
+	var kick := RECOIL * (3.0 if _my_weapon() == Weapon.SNIPER else 1.0)
+	camera.pitch = clampf(camera.pitch - kick * (0.5 if camera.aiming else 1.0), FollowCamera.MIN_PITCH, FollowCamera.MAX_PITCH)
 	camera.yaw += randf_range(-RECOIL, RECOIL) * 0.4
 	return true
 
 const RECOIL := 0.012
+var _burst_left := 0
 const STEP_WALK := 0.45 # seconds between footsteps
 const STEP_RUN := 0.3
 var _step_left: Dictionary = {} # id -> seconds to the next footstep
@@ -1198,9 +1208,10 @@ func _physics_process(delta: float) -> void:
 	if want_use != _using:
 		_using = want_use
 		net.request_use(want_use)
-	for i in 5:
-		if Input.is_action_just_pressed("buy%d" % (i + 1)) and keys and net.strike_mode and not radio_open and _radio_block == 0.0:
-			net.request_buy(i)
+	for i in 7:
+		if Input.is_action_just_pressed("buy%d" % (i + 1)) and keys and not radio_open and _radio_block == 0.0:
+			if net.strike_mode or i < Weapon.TABLE.size():
+				net.request_buy(i)
 	if keys and Input.is_action_just_pressed("wall"):
 		place_wall()
 	if keys and Input.is_action_just_pressed("throw"):
@@ -1216,11 +1227,16 @@ func _physics_process(delta: float) -> void:
 	_tick_effects(delta)
 	_tick_tips(delta)
 	_keep_in_area()
-	hopper_label.text = "Ammo: " + "|".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
+	hopper_label.text = "%s  %s" % [Weapon.get_def(_my_weapon()).name, "|".repeat(hopper.shots(NetSession.now()))] if local_car == null else ""
+	camera.aim_zoom = Weapon.aim_zoom(_my_weapon())
 	if Input.is_action_just_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		cycle_spectate()
-	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		try_fire()
+	# A burst weapon fires its whole burst from one click.
+	if Input.is_action_just_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_burst_left = int(Weapon.get_def(_my_weapon()).get("burst", 0))
+	if (_burst_left > 0 or Input.is_action_pressed("fire")) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if try_fire() and _burst_left > 0:
+			_burst_left -= 1
 	if keys and Input.is_action_just_pressed("interact"):
 		interact()
 	if Input.is_action_just_pressed("pause"): # controller Start

@@ -100,7 +100,13 @@ func update(delta: float) -> void:
 func _shop() -> void:
 	var money: int = net.strike.money.get(id, 0)
 	if money >= Weapon.get_def(Weapon.RAPID).price + 300 and net.strike.weapon.get(id, 0) == Weapon.PISTOL:
-		net.host_buy(id, Weapon.SCATTER if rng.randf() < 0.3 and money >= Weapon.get_def(Weapon.SCATTER).price else Weapon.RAPID)
+		# The best it can afford, with a little variety.
+		var wants: Array = [Weapon.SNIPER, Weapon.BURST, Weapon.SCATTER, Weapon.RAPID]
+		if rng.randf() < 0.4:
+			wants.shuffle()
+		for w in wants:
+			if money >= Weapon.get_def(w).price + 300 and net.host_buy(id, w):
+				break
 	# Spare money: a smoke or a flash.
 	if net.strike.utility.get(id, Strike.NO_UTILITY) == Strike.NO_UTILITY and rng.randf() < 0.7:
 		net.host_buy(id, Strike.BUY_SMOKE if rng.randf() < 0.55 else Strike.BUY_FLASH)
@@ -193,7 +199,8 @@ func _fight(enemy: Player, delta: float) -> void:
 		return
 	var error := (AIM_ERROR + (0.03 if enemy.velocity.length() > 2.0 else 0.0)) * (1.0 + to.length() / AIM_FALLOFF)
 	var dir := Weapon.bend(to.normalized(), error, rng)
-	if net.host_fire(id, eye, dir):
+	var scoped: bool = net.strike.weapon.get(id, 0) == Weapon.SNIPER # bots always scope a sniper
+	if net.host_fire(id, eye, dir, NetSession.now(), scoped):
 		fire_left = Weapon.get_def(net.strike.weapon.get(id, 0)).cooldown + rng.randf_range(0.05, 0.25)
 
 # Where this bot wants to stand, and whether to hold "use" there.

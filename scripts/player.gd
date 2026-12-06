@@ -5,7 +5,16 @@ const WALK := 7.0
 const RUN := 13.0
 const GRAVITY := 20.0
 const HEIGHT := 1.8
-const JUMP := 5.5 # a small hop, about 0.75 m
+const JUMP := 6.8 # about 1.15 m up
+const FALL_GRAVITY := 30.0 # coming down is quicker than going up: snappier jumps
+const JUMP_CUT := 2.5 # let go of jump early: upward speed drops to this (a short hop)
+const COYOTE := 0.12 # s after walking off an edge when a jump still works
+const JUMP_BUFFER := 0.12 # s a jump pressed just before landing is kept
+const AIR_ACCEL := 22.0 # m/s² of steering in the air (on the ground it is instant)
+# Climbing: jump at (or run into, in the air) a ledge up to MANTLE_MAX above your feet to pull up onto it.
+const MANTLE_MAX := 2.0 # crates, hedges, low walls: yes. Strike walls (2.5 m) and buildings: no
+const MANTLE_MIN := 0.45
+const MANTLE_TIME := 0.32
 
 signal jumped
 var active := true
@@ -24,6 +33,13 @@ var stun_left := 0.0
 var knock := Vector3.ZERO # extra planar velocity from a car hit, fades
 var own_color := Color(0.85, 0.15, 0.15)
 var body_material := StandardMaterial3D.new()
+var _coyote := 0.0
+var _ground_y := 0.0 # height of the last floor stood on: the climb limit counts from here
+var _buffer := 0.0
+var mantle_left := 0.0 # > 0 while pulling up onto a ledge
+var _mantle_from := Vector3.ZERO
+var _mantle_to := Vector3.ZERO
+signal mantled
 
 static func planar_velocity(input: Vector2, running: bool, yaw := 0.0) -> Vector3:
 	var dir := input.limit_length(1.0)
@@ -79,7 +95,7 @@ func _physics_process(delta: float) -> void:
 		if Chat.typing:
 			step(Vector2.ZERO, false, delta)
 		else:
-			step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"))
+			step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"), Input.is_action_pressed("jump"))
 
 # A position from the network: remembered, and drawn smoothly a moment later.
 func push_net(pos: Vector3, yaw: float) -> void:
@@ -118,18 +134,100 @@ func tick(delta: float) -> void:
 	if was_hit and slow_left == 0.0 and stun_left == 0.0:
 		body_material.albedo_color = own_color
 
-func step(input: Vector2, running: bool, delta: float, jump := false) -> void:
+# jump: pressed this step. jump_held: still held (let go early for a short hop).
+func step(input: Vector2, running: bool, delta: float, jump := false, jump_held := true) -> void:
 	tick(delta)
+	if mantle_left > 0.0:
+		_mantle_step(delta)
+		return
 	if frozen:
 		input = Vector2.ZERO
 		jump = false
 	var planar := planar_velocity(Vector2.ZERO if stun_left > 0.0 else input, running, view_yaw) * speed_factor()
 	if planar.length() > 0.1:
 		rotation.y = lerp_angle(rotation.y, atan2(-planar.x, -planar.z), 0.3)
-	velocity.x = planar.x + knock.x
-	velocity.z = planar.z + knock.z
-	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
-	if jump and is_on_floor() and stun_left <= 0.0:
+	var grounded := is_on_floor()
+	_coyote = COYOTE if grounded else maxf(_coyote - delta, 0.0)
+	if grounded:
+		_ground_y = global_position.y
+	_buffer = JUMP_BUFFER if jump else maxf(_buffer - delta, 0.0)
+	var want := Vector2(planar.x + knock.x, planar.z + knock.z)
+	if grounded:
+		velocity.x = want.x
+		velocity.z = want.y
+	else: # keep your momentum in the air, steer a little
+		var now := Vector2(velocity.x, velocity.z).move_toward(want, AIR_ACCEL * delta)
+		velocity.x = now.x
+		velocity.z = now.y
+	if grounded and velocity.y <= 0.0:
+		velocity.y = 0.0
+	else:
+		velocity.y -= (FALL_GRAVITY if velocity.y < 0.0 else GRAVITY) * delta
+		if not jump_held and velocity.y > JUMP_CUT:
+			velocity.y = JUMP_CUT
+	var pushing := input.length() > 0.3 and stun_left <= 0.0 and not frozen
+	# A ledge in front: jump (or keep pushing in the air) to climb it.
+	if pushing and (_buffer > 0.0 or (not grounded and jump_held)) and try_mantle(Vector2(planar.x, planar.z).normalized()):
+		_buffer = 0.0
+		return
+	if _buffer > 0.0 and _coyote > 0.0 and stun_left <= 0.0 and not frozen:
 		velocity.y = JUMP
+		_buffer = 0.0
+		_coyote = 0.0
 		jumped.emit()
 	move_and_slide()
+
+# Is there a ledge we can pull up onto, straight ahead? If so, start climbing.
+func try_mantle(dir: Vector2) -> bool:
+	if dir.length() < 0.5 or not is_inside_tree():
+		return false
+	var space := get_world_3d().direct_space_state
+	var feet := global_position
+	var ahead := Vector3(dir.x, 0.0, dir.y)
+	var me: Array[RID] = [get_rid()]
+	# Something blocks us at knee height...
+	var front := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * (MANTLE_MIN + 0.05), feet + Vector3.UP * (MANTLE_MIN + 0.05) + ahead * 0.9)
+	front.exclude = me
+	var wall := space.intersect_ray(front)
+	if wall.is_empty() or absf(wall.normal.y) > 0.5:
+		return false
+	# ...and it has a flat top within reach.
+	var over := Vector3(wall.position.x, feet.y, wall.position.z) + ahead * 0.2 # inside even a thin wall
+	var down := PhysicsRayQueryParameters3D.create(over + Vector3.UP * (MANTLE_MAX + 0.4), over + Vector3.UP * (MANTLE_MIN - 0.1))
+	down.exclude = me
+	var top := space.intersect_ray(down)
+	if top.is_empty() or top.normal.y < 0.7:
+		return false
+	var rise: float = top.position.y - minf(_ground_y, feet.y)
+	if top.position.y - feet.y < 0.1 or rise > MANTLE_MAX:
+		return false
+	# Room to stand up there?
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.35
+	shape.height = HEIGHT - 0.1
+	var fit := PhysicsShapeQueryParameters3D.new()
+	fit.shape = shape
+	fit.transform = Transform3D(Basis(), top.position + Vector3.UP * (HEIGHT / 2.0 + 0.08))
+	fit.exclude = me
+	if not space.intersect_shape(fit, 1).is_empty():
+		return false
+	_mantle_from = feet
+	_mantle_to = top.position + Vector3.UP * 0.05
+	mantle_left = MANTLE_TIME
+	velocity = Vector3.ZERO
+	mantled.emit()
+	return true
+
+# Up first, then forward onto the ledge.
+func _mantle_step(delta: float) -> void:
+	mantle_left = maxf(mantle_left - delta, 0.0)
+	var k := 1.0 - mantle_left / MANTLE_TIME
+	var up := minf(k / 0.6, 1.0)
+	var fwd := clampf((k - 0.5) / 0.5, 0.0, 1.0)
+	var pos := _mantle_from
+	pos.y = lerpf(_mantle_from.y, _mantle_to.y, up)
+	pos.x = lerpf(_mantle_from.x, _mantle_to.x, fwd)
+	pos.z = lerpf(_mantle_from.z, _mantle_to.z, fwd)
+	global_position = pos
+	if mantle_left == 0.0:
+		velocity = Vector3.ZERO

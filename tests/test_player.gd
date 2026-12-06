@@ -23,10 +23,15 @@ func run(t) -> void:
 	t.check(p.position.z > -4.5 and p.position.z < -3.0, "wall stops player, z=%f" % p.position.z)
 
 	# Hit by paint: slowed and cannot shoot for SLOW_TIME, then back to normal.
+	var floor_block := World.make_block("q floor", Vector3(200, -0.5, 200), Vector3(10, 1, 10), Color.GRAY)
+	t.root.add_child(floor_block)
 	var q := Player.new()
 	q.active = false
 	t.root.add_child(q)
-	await t.frames(1)
+	q.global_position = Vector3(200, 0.05, 200)
+	for i in 10:
+		await t.physics_frame
+		q.step(Vector2.ZERO, false, 1.0 / 60)
 	var own := q.body_material.albedo_color
 	t.check(q.can_shoot(), "can shoot at first")
 	q.hit_by(Color.GREEN)

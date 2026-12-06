@@ -19,6 +19,7 @@ var aim := 0.0 # 0..1, eases in and out
 const AIM_DISTANCE := 2.8
 const AIM_SHOULDER := 0.9
 const AIM_ZOOM := 18.0 # degrees less field of view
+var aim_zoom := AIM_ZOOM # the weapon sets it (the sniper zooms far more)
 
 static func offset(at_yaw: float, at_pitch: float, dist: float) -> Vector3:
 	return Vector3(0, sin(at_pitch), cos(at_pitch)).rotated(Vector3.UP, at_yaw) * dist
@@ -59,7 +60,7 @@ func _physics_process(delta: float) -> void:
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not Chat.typing:
 		pad_look(Input.get_vector("look_left", "look_right", "look_up", "look_down"), delta)
 	aim = move_toward(aim, 1.0 if aiming else 0.0, delta * 6.0)
-	fov = Settings.fov - AIM_ZOOM * aim
+	fov = Settings.fov - aim_zoom * aim
 	# Swing back behind a moving car once the mouse has been still.
 	if target is Car and idle >= RECENTER_DELAY and absf(target.speed) > 0.5:
 		yaw = lerp_angle(yaw, target.rotation.y, 1.0 - exp(-3.0 * delta))

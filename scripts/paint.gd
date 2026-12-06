@@ -44,6 +44,9 @@ class Hopper extends RefCounted:
 	var _shots := float(Paint.HOPPER_SIZE)
 	var _at := 0.0
 	var _last_fire := -INF
+	var burst := 0 # shots per burst (0: none)
+	var burst_gap := 0.0
+	var _in_burst := 0
 
 	func _init(weapon_id := 0) -> void:
 		var def := Weapon.get_def(weapon_id)
@@ -51,6 +54,8 @@ class Hopper extends RefCounted:
 		cooldown = def.cooldown
 		size = def.mag
 		refill = def.refill
+		burst = int(def.get("burst", 0))
+		burst_gap = float(def.get("burst_gap", 0.0))
 		_shots = float(size)
 
 	func shots(now: float) -> int:
@@ -59,6 +64,12 @@ class Hopper extends RefCounted:
 	func try_fire(now: float) -> bool:
 		if now - _last_fire < cooldown or shots(now) < 1:
 			return false
+		if burst > 0:
+			if now - _last_fire >= burst_gap:
+				_in_burst = 0
+			elif _in_burst >= burst:
+				return false # wait out the gap between bursts
+			_in_burst += 1
 		_shots = minf(_shots + maxf(now - _at, 0.0) / refill, size) - 1.0
 		_at = now
 		_last_fire = now

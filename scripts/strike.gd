@@ -38,8 +38,8 @@ const SMOKE := 1
 const FLASH := 2
 const UTILITY_NAMES: Array[String] = ["", "Smoke", "Flash"]
 const UTILITY_PRICES: Array[int] = [0, 300, 200]
-const BUY_SMOKE := 3 # buy() choices after the weapons
-const BUY_FLASH := 4
+const BUY_SMOKE := 5 # buy() choices after the weapons (Weapon.TABLE.size())
+const BUY_FLASH := 6
 
 var warmup_time := WARMUP_TIME
 var live_time := LIVE_TIME

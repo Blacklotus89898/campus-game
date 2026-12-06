@@ -5,7 +5,7 @@ func run(t) -> void:
 	for i in Weapon.TABLE.size():
 		var d := Weapon.get_def(i)
 		t.check(d.cooldown > 0.0 and d.mag >= 1 and d.damage > 0 and d.pellets >= 1, "weapon %d is sane" % i)
-	t.check(Weapon.get_def(99).name == "Pistol" and Weapon.get_def(-1).name == "Pistol" and not Weapon.valid(3), "bad ids fall back to the pistol")
+	t.check(Weapon.get_def(99).name == "Pistol" and Weapon.get_def(-1).name == "Pistol" and not Weapon.valid(Weapon.TABLE.size()), "bad ids fall back to the pistol")
 	t.check(Weapon.get_def(Weapon.PISTOL).price == 0 and Weapon.get_def(Weapon.PISTOL).damage == Strike.DAMAGE, "pistol is free and does the base damage")
 
 	# Spread stays inside its cone and zero spread is exact.
@@ -34,6 +34,20 @@ func run(t) -> void:
 	var scatter := Paint.Hopper.new(Weapon.SCATTER)
 	t.check(scatter.try_fire(1.0) and not scatter.try_fire(1.5) and scatter.try_fire(1.8), "scatter is slow")
 	t.check(Paint.Hopper.new().shots(0.0) == Paint.HOPPER_SIZE, "default hopper is the old one")
+	# Burst: three quick shots, then a pause.
+	var b3 := Paint.Hopper.new(Weapon.BURST)
+	var times: Array[float] = []
+	var now3 := 50.0
+	while now3 < 51.2:
+		if b3.try_fire(now3):
+			times.append(now3)
+		now3 += 0.01
+	t.check(times.size() >= 6 and times[2] - times[0] < 0.2 and times[3] - times[2] >= 0.39, "burst fires 3, then waits (%s)" % str(times.slice(0, 4)))
+	# Sniper: wild from the hip, exact when scoped; zooms far.
+	t.check(Weapon.spread_of(Weapon.SNIPER, false, false) > 0.04 and Weapon.spread_of(Weapon.SNIPER, false, true) < 0.002, "sniper needs the scope")
+	t.check(Weapon.aim_zoom(Weapon.SNIPER) > Weapon.aim_zoom(Weapon.PISTOL) * 2.0, "sniper zooms further")
+	t.check(is_equal_approx(Weapon.spread_of(Weapon.PISTOL, false, true), Weapon.get_def(Weapon.PISTOL).spread * Paint.AIM_SPREAD), "others halve their spread when aiming")
+	t.check(Weapon.get_def(Weapon.SNIPER).damage < Strike.HP, "a sniper hit does not quite eliminate from full health")
 
 	# Money rules.
 	var s := Strike.new()
