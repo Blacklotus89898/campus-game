@@ -5,6 +5,7 @@ const WALK := 7.0
 const RUN := 13.0
 const GRAVITY := 20.0
 const HEIGHT := 1.8
+const JUMP := 5.5 # a small hop, about 0.75 m
 
 var active := true
 var puppet := false
@@ -15,6 +16,7 @@ var display_name := ""
 var view_yaw := 0.0
 var collider := CollisionShape3D.new()
 var slow_left := 0.0
+var frozen := false # warm-up: no moving or shooting
 var stun_left := 0.0
 var knock := Vector3.ZERO # extra planar velocity from a car hit, fades
 var own_color := Color(0.85, 0.15, 0.15)
@@ -62,10 +64,10 @@ func _physics_process(delta: float) -> void:
 		global_position = global_position.lerp(net_pos, 0.35)
 		rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
 	elif active:
-		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta)
+		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"))
 
 func can_shoot() -> bool:
-	return slow_left <= 0.0 and stun_left <= 0.0
+	return slow_left <= 0.0 and stun_left <= 0.0 and not frozen
 
 func speed_factor() -> float:
 	return 1.0 if slow_left <= 0.0 else Paint.SLOW_FACTOR
@@ -90,12 +92,17 @@ func tick(delta: float) -> void:
 	if was_hit and slow_left == 0.0 and stun_left == 0.0:
 		body_material.albedo_color = own_color
 
-func step(input: Vector2, running: bool, delta: float) -> void:
+func step(input: Vector2, running: bool, delta: float, jump := false) -> void:
 	tick(delta)
+	if frozen:
+		input = Vector2.ZERO
+		jump = false
 	var planar := planar_velocity(Vector2.ZERO if stun_left > 0.0 else input, running, view_yaw) * speed_factor()
 	if planar.length() > 0.1:
 		rotation.y = lerp_angle(rotation.y, atan2(-planar.x, -planar.z), 0.3)
 	velocity.x = planar.x + knock.x
 	velocity.z = planar.z + knock.z
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+	if jump and is_on_floor() and stun_left <= 0.0:
+		velocity.y = JUMP
 	move_and_slide()

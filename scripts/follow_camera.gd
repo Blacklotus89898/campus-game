@@ -2,7 +2,7 @@ class_name FollowCamera
 extends Camera3D
 
 const SENSITIVITY := 0.004
-const MIN_PITCH := 0.1
+const MIN_PITCH := -0.5 # below the player: the crosshair can aim up
 const MAX_PITCH := 1.3
 const MIN_DIST := 4.0
 const MAX_DIST := 40.0

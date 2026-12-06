@@ -1,7 +1,7 @@
 class_name Main
 extends Node
 
-const VERSION := "0.7.1"
+const VERSION := "0.8.0"
 ## Menu and game lifecycle.
 
 var game: Game
@@ -12,6 +12,9 @@ var address_edit := LineEdit.new()
 var port_edit := LineEdit.new()
 var color_index := 0
 var color_buttons: Array[Button] = []
+var team_pick := -1
+var strike_check := CheckBox.new()
+var team_button := OptionButton.new()
 
 func _ready() -> void:
 	var box := VBoxContainer.new()
@@ -41,6 +44,13 @@ func _ready() -> void:
 		color_buttons.append(swatch)
 	box.add_child(swatches)
 	pick_color(0)
+	team_button.add_item("Team: auto")
+	team_button.add_item("Team: Blue")
+	team_button.add_item("Team: Orange")
+	team_button.item_selected.connect(func(i: int): pick_team(i - 1))
+	box.add_child(team_button)
+	strike_check.text = "Strike mode (host: teams, bomb, health)"
+	box.add_child(strike_check)
 	port_edit.text = str(NetSession.DEFAULT_PORT)
 	port_edit.placeholder_text = "Port (UDP)"
 	box.add_child(port_edit)
@@ -65,12 +75,16 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_run_command_line(OS.get_cmdline_user_args())
 
+func pick_team(t: int) -> void:
+	team_pick = clampi(t, -1, 1)
+	team_button.select(team_pick + 1)
+
 func pick_color(i: int) -> void:
 	color_index = Palette.clamp_index(i)
 	for b in color_buttons.size():
 		color_buttons[b].text = "OK" if b == color_index else ""
 
-# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --report=seconds
+# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --strike  --team=blue|orange  --report=seconds
 # --report prints the connection status after that many seconds and quits (for testing).
 func _run_command_line(args: PackedStringArray) -> void:
 	var options := {}
@@ -78,6 +92,10 @@ func _run_command_line(args: PackedStringArray) -> void:
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		options[kv[0]] = kv[1] if kv.size() > 1 else ""
 	var who: String = options.get("name", "Tester")
+	if options.has("strike"):
+		strike_check.button_pressed = true
+	if options.has("team"):
+		pick_team(1 if str(options.team).to_lower() == "orange" else 0)
 	if options.has("color"):
 		pick_color(int(options.color))
 	if options.has("host"):
@@ -123,6 +141,7 @@ func start_solo() -> void:
 
 func start_host(player_name: String, port := NetSession.DEFAULT_PORT) -> void:
 	_begin()
+	game.net.strike_mode = strike_check.button_pressed
 	var err := game.net.host(player_name, port)
 	if err != OK:
 		leave("Could not host on port %d (in use?)" % port)
@@ -143,6 +162,7 @@ func _begin() -> void:
 	game = Game.new()
 	game.name = "Game" # RPC paths must match on every machine
 	game.local_color = color_index
+	game.local_team = team_pick
 	add_child(game)
 	game.net.connection_lost.connect(func(reason: String): leave(reason))
 	menu.visible = false

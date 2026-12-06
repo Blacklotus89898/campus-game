@@ -25,6 +25,13 @@ var flash := ColorRect.new()
 var crosshair := Label.new()
 var scoreboard := Label.new()
 var round_label := Label.new()
+var status := Label.new()
+var local_team := -1 # menu preference: -1 auto, 0 blue, 1 orange
+var sites: Array[Vector3] = []
+var defender_spots: Array[Vector3] = []
+var wall_nodes: Array[StaticBody3D] = []
+var bomb_mark := MeshInstance3D.new()
+var _using := false
 var banner := Label.new()
 var hopper_label := Label.new()
 var remotes: Dictionary = {} # peer id -> Player
@@ -32,6 +39,7 @@ var remotes: Dictionary = {} # peer id -> Player
 func _ready() -> void:
 	add_child(world)
 	world.build()
+	_make_sites()
 	player.color = Palette.COLORS[Palette.clamp_index(local_color)]
 	player.position = SPAWN
 	add_child(player)
@@ -69,7 +77,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click shoot    Tab scores    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -89,6 +97,10 @@ func _add_light_and_hud() -> void:
 	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	flash.color = Color(0, 0, 0, 0)
 	hud.add_child(flash)
+	status.add_theme_font_size_override("font_size", 22)
+	status.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	status.position.y -= 60
+	hud.add_child(status)
 	round_label.add_theme_font_size_override("font_size", 26)
 	round_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 10)
 	hud.add_child(round_label)
@@ -127,6 +139,83 @@ func scoreboard_text() -> String:
 static func start_spot(index: int) -> Vector3:
 	return Vector3(-35.0 + 10.0 * (index % 8), 0.1, 30.0)
 
+func _make_sites() -> void:
+	var data := World.load_data()
+	var outlines: Array = []
+	for e in data.buildings:
+		outlines.append(World.points(e.pts))
+	for kind in ["library_low", "museum"]:
+		for e in data.buildings:
+			if e.kind != kind:
+				continue
+			var outline := World.points(e.pts)
+			var box := Rect2(outline[0], Vector2.ZERO)
+			for p in outline:
+				box = box.expand(p)
+			var x := box.get_center().x
+			var spot := Strike.free_spot(Vector2(x, World.front_z(outline, x) + 12.0), outlines)
+			sites.append(Vector3(spot.x, World.height(spot.x, spot.y), spot.y))
+	var mid := (sites[0] + sites[1]) / 2.0
+	for i in 8:
+		var spot := Strike.free_spot(Vector2(mid.x - 10.0 + i * 2.5, mid.z), outlines)
+		defender_spots.append(Vector3(spot.x, World.height(spot.x, spot.y) + 0.1, spot.y))
+	for i in sites.size():
+		var disc := MeshInstance3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = Strike.SITE_RADIUS
+		mesh.bottom_radius = Strike.SITE_RADIUS
+		mesh.height = 0.05
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color(1.0, 0.85, 0.1, 0.5)
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mesh.material = material
+		disc.mesh = mesh
+		disc.position = sites[i] + Vector3.UP * 0.05
+		add_child(disc)
+		var tag := Label3D.new()
+		tag.text = "ABCDEFGH"[i]
+		tag.font_size = 256
+		tag.pixel_size = 0.01
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.no_depth_test = true
+		tag.position = sites[i] + Vector3.UP * 6.0
+		add_child(tag)
+	bomb_mark.mesh = BoxMesh.new()
+	bomb_mark.mesh.size = Vector3(0.8, 0.5, 0.8)
+	var bomb_material := StandardMaterial3D.new()
+	bomb_material.albedo_color = Color(0.9, 0.1, 0.1)
+	bomb_mark.mesh.material = bomb_material
+	bomb_mark.visible = false
+	add_child(bomb_mark)
+
+# Where this player starts a Strike round: attackers on the main street, defenders between the two bomb sites.
+func team_spawn(s: Strike, id: int) -> Vector3:
+	var mates: Array = []
+	for other in s.teams:
+		if s.teams[other] == s.teams[id]:
+			mates.append(other)
+	mates.sort()
+	var index := mates.find(id)
+	if s.teams[id] == s.attacker_team():
+		return start_spot(index)
+	return defender_spots[index % defender_spots.size()]
+
+func add_wall(pos: Vector3, yaw: float) -> void:
+	var wall := World.make_block("Wall", pos, Paint.WALL_SIZE, Color(0.55, 0.5, 0.45))
+	wall.rotation.y = yaw
+	add_child(wall)
+	wall_nodes.append(wall)
+	while wall_nodes.size() > Paint.MAX_WALLS:
+		wall_nodes.pop_front().queue_free()
+
+func place_wall() -> void:
+	if local_car != null or not player.active:
+		return
+	var f := -camera.global_transform.basis.z
+	f.y = 0.0
+	f = f.normalized()
+	net.request_wall(player.global_position + f * 3.0 + Vector3.UP * Paint.WALL_SIZE.y / 2.0, atan2(f.x, f.z))
+
 func teleport_local(spot: Vector3) -> void:
 	if local_car != null:
 		return
@@ -136,6 +225,11 @@ func teleport_local(spot: Vector3) -> void:
 # The host's clock changed phase or restarted the round.
 func on_round(fresh: bool) -> void:
 	if fresh:
+		for w in wall_nodes:
+			w.queue_free()
+		wall_nodes.clear()
+		net.walls.clear()
+		net.wall_counts.clear()
 		for s in splats:
 			s.queue_free()
 		splats.clear()
@@ -146,7 +240,83 @@ func on_round(fresh: bool) -> void:
 			p.knock = Vector3.ZERO
 			p.body_material.albedo_color = p.own_color
 
+# New Strike state arrived from the host.
+func on_strike(fresh: bool) -> void:
+	var s := net.strike
+	if fresh:
+		on_round(true)
+	var me := multiplayer.get_unique_id()
+	for id in s.teams:
+		var p := player_of(id)
+		if p == null:
+			continue
+		p.own_color = Strike.TEAM_COLORS[s.teams[id]]
+		if p.slow_left <= 0.0 and p.stun_left <= 0.0:
+			p.body_material.albedo_color = p.own_color
+		var alive := s.is_alive(id)
+		if id == me:
+			p.frozen = s.phase == Strike.WARMUP
+			p.active = alive and local_car == null
+			p.visible = alive and local_car == null
+			p.collider.set_deferred("disabled", not alive)
+			camera.target = local_car if local_car != null else (p if alive else _spectate_target(s))
+		else:
+			p.visible = alive and p.visible if not fresh else alive
+			p.collider.set_deferred("disabled", not alive)
+	bomb_mark.visible = s.bomb == Strike.PLANTED
+	bomb_mark.position = s.bomb_pos + Vector3.UP * 0.3
+
+func _spectate_target(s: Strike) -> Node3D:
+	var me := multiplayer.get_unique_id()
+	for id in s.teams:
+		if id != me and s.teams[id] == s.teams.get(me, -1) and s.is_alive(id):
+			return player_of(id)
+	return player
+
+func strike_banner_text() -> String:
+	var s := net.strike
+	if s.phase == Strike.OVER:
+		return s.message
+	if s.phase == Strike.WARMUP:
+		if not s.can_start():
+			return "Waiting for players on both teams"
+		return "Round %d starts in %d" % [s.round_no, ceili(s.left)]
+	return ""
+
+func strike_status_text() -> String:
+	var s := net.strike
+	var me := multiplayer.get_unique_id()
+	if not s.teams.has(me):
+		return ""
+	var role := "ATTACK" if s.teams[me] == s.attacker_team() else "DEFEND"
+	var line := "%s %s   HP %d" % [Strike.TEAM_NAMES[s.teams[me]], role, s.hp.get(me, 0)]
+	if not s.is_alive(me) and s.phase == Strike.LIVE:
+		line += "   (out until next round)"
+	if s.bomb == Strike.PLANTED:
+		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
+	elif s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE:
+		line += "\n" + ("hold F on a yellow site to plant the bomb" if role == "ATTACK" else "stop them planting at A or B")
+	if s.progress > 0.0:
+		line += "   %d%%" % int(s.progress * 100.0)
+	return line
+
+func strike_scoreboard_text() -> String:
+	var s := net.strike
+	var out := []
+	for team in [Strike.BLUE, Strike.ORANGE]:
+		out.append("%s  %d" % [Strike.TEAM_NAMES[team].to_upper(), s.wins[team]])
+		var ids: Array = []
+		for id in s.teams:
+			if s.teams[id] == team:
+				ids.append(id)
+		ids.sort_custom(func(a, b): return net.scores.get(a, 0) > net.scores.get(b, 0) or (net.scores.get(a, 0) == net.scores.get(b, 0) and a < b))
+		for id in ids:
+			out.append("  %s   kills %d%s" % [net.names.get(id, "You"), net.scores.get(id, 0), "" if s.is_alive(id) else "  (out)"])
+	return "\n".join(out)
+
 func banner_text() -> String:
+	if net.strike_mode:
+		return strike_banner_text()
 	if net.round.phase != Round.ENDED:
 		return ""
 	var ids := Round.winners(net.scores)
@@ -235,12 +405,25 @@ func _physics_process(delta: float) -> void:
 	player.view_yaw = camera.yaw
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
 	roster.text = net.status() + ("\n" + "\n".join(_roster_lines()) if not net.names.is_empty() else "")
-	round_label.text = "Round %d   %s" % [net.round.number, Round.clock_text(net.round.left)] if net.round.phase == Round.RUNNING else "Round %d" % net.round.number
+	if net.strike_mode:
+		var s := net.strike
+		round_label.text = "Blue %d : %d Orange    Round %d    %s" % [s.wins[0], s.wins[1], s.round_no, Round.clock_text(s.left) if s.phase == Strike.LIVE else "--:--"]
+		status.text = strike_status_text()
+	else:
+		round_label.text = "Round %d   %s" % [net.round.number, Round.clock_text(net.round.left)] if net.round.phase == Round.RUNNING else "Round %d" % net.round.number
+	var want_use := Input.is_action_pressed("use")
+	if want_use != _using:
+		_using = want_use
+		net.request_use(want_use)
+	if Input.is_action_just_pressed("wall"):
+		place_wall()
+	if Input.is_action_just_pressed("team") and net.strike_mode:
+		net.request_team(1 - net.strike.teams.get(multiplayer.get_unique_id(), 0))
 	banner.text = banner_text()
 	banner.visible = banner.text != ""
 	scoreboard.visible = Input.is_action_pressed("scores") or banner.visible
 	if scoreboard.visible:
-		scoreboard.text = "SCOREBOARD\n" + scoreboard_text()
+		scoreboard.text = "SCOREBOARD\n" + (strike_scoreboard_text() if net.strike_mode else scoreboard_text())
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
 	hopper_label.text = "Ammo: " + "|".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -346,7 +529,8 @@ func apply_state(id: int, pos: Vector3, yaw: float, car_idx: int, speed: float) 
 		r.collider.set_deferred("disabled", true)
 		r.net_pos = pos
 	else:
-		r.visible = true
-		r.collider.set_deferred("disabled", false)
+		var alive := not net.strike_mode or net.strike.is_alive(id)
+		r.visible = alive
+		r.collider.set_deferred("disabled", not alive)
 		r.net_pos = pos
 		r.net_yaw = yaw

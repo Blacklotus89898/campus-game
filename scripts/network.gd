@@ -20,6 +20,12 @@ var hoppers: Dictionary = {} # host: id -> Paint.Hopper
 var gate := Paint.ScoreGate.new() # host
 var nudge_gate := Paint.ScoreGate.new() # host
 var round := Round.new()
+var strike_mode := false
+var strike := Strike.new()
+var using: Dictionary = {} # host: id -> holding the use key
+var walls: Array = [] # [pos, yaw] of every wall in the world
+var wall_counts: Dictionary = {} # host: id -> walls placed this round
+var _strike_sync := 0.0
 var _resync := 0.0
 var ready_peers: Array[int] = []
 var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
@@ -49,6 +55,9 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	local_name = clean(player_name)
 	names = {1: local_name}
 	colors = {1: game.local_color}
+	if strike_mode:
+		strike.add_player(1, game.local_team)
+		host_strike_respawn()
 	return OK
 
 func join(player_name: String, address_text: String, port := DEFAULT_PORT) -> Error:
@@ -72,6 +81,11 @@ func leave() -> void:
 		game.remove_remote(id)
 	names.clear()
 	colors.clear()
+	using.clear()
+	walls.clear()
+	wall_counts.clear()
+	strike = Strike.new()
+	strike_mode = false
 	scores.clear()
 	hoppers.clear()
 	gate = Paint.ScoreGate.new()
@@ -159,7 +173,7 @@ func _rpc_tick(all: Array) -> void:
 # --- joining and leaving -----------------------------------------------------
 
 func _on_connected() -> void:
-	_rpc_hello.rpc_id(1, local_name, game.local_color)
+	_rpc_hello.rpc_id(1, local_name, game.local_color, game.local_team)
 
 func _on_failed() -> void:
 	leave()
@@ -170,11 +184,11 @@ func _on_server_gone() -> void:
 	connection_lost.emit("Host left the game")
 
 @rpc("any_peer", "reliable")
-func _rpc_hello(player_name: String, color: int) -> void:
+func _rpc_hello(player_name: String, color: int, team: int) -> void:
 	if multiplayer.is_server():
-		host_hello(multiplayer.get_remote_sender_id(), player_name, color)
+		host_hello(multiplayer.get_remote_sender_id(), player_name, color, team)
 
-func host_hello(id: int, player_name: String, color: int) -> void:
+func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 	if names.has(id):
 		return
 	names[id] = clean(player_name)
@@ -190,6 +204,14 @@ func host_hello(id: int, player_name: String, color: int) -> void:
 	game.add_remote(id, names[id], colors[id])
 	ready_peers.append(id)
 	_rpc_round.rpc_id(id, round.phase, round.left, round.number, scores, false)
+	for w in walls:
+		_rpc_wall.rpc_id(id, w[0], w[1])
+	if strike_mode:
+		strike.add_player(id, team)
+		if strike.phase == Strike.WARMUP:
+			host_strike_respawn()
+		else:
+			broadcast_strike(false)
 
 @rpc("authority", "reliable")
 func _rpc_snapshot(roster: Dictionary, palette: Dictionary, drivers: Array, transforms: Array) -> void:
@@ -223,6 +245,10 @@ func _on_peer_left(id: int) -> void:
 	states.erase(id)
 	hoppers.erase(id)
 	scores.erase(id)
+	using.erase(id)
+	if strike_mode:
+		strike.remove_player(id)
+		broadcast_strike(false)
 	for i in game.cars.size():
 		if game.cars[i].driver == id:
 			set_driver(i, 0)
@@ -235,6 +261,9 @@ func _on_peer_left(id: int) -> void:
 # --- rounds -----------------------------------------------------------------
 
 func _tick_round(delta: float) -> void:
+	if strike_mode:
+		_tick_strike(delta)
+		return
 	var authority := multiplayer.is_server()
 	var entered := round.tick(delta, authority)
 	if not authority:
@@ -284,6 +313,161 @@ func apply_round(phase: int, left: float, number: int, all_scores: Dictionary, f
 	scores = all_scores.duplicate()
 	game.on_round(fresh)
 
+# --- strike mode ---------------------------------------------------------------
+
+func _pos_of(id: int) -> Vector3:
+	if id == multiplayer.get_unique_id():
+		return game.player.global_position
+	return states[id][1] if states.has(id) else Vector3.INF
+
+func _tick_strike(delta: float) -> void:
+	if not multiplayer.is_server():
+		strike.left = maxf(strike.left - delta, 0.0) # cosmetic countdown between host updates
+		if strike.bomb == Strike.PLANTED:
+			strike.bomb_left = maxf(strike.bomb_left - delta, 0.0)
+		return
+	host_strike_use(delta)
+	var event := strike.tick(delta)
+	if event == "next_round" or event == "match_reset":
+		if event == "match_reset":
+			scores = {}
+		host_strike_respawn()
+	elif event != "":
+		broadcast_strike(false)
+	else:
+		_strike_sync += delta
+		var busy := strike.progress > 0.0 or strike.bomb == Strike.PLANTED
+		if _strike_sync >= (0.25 if busy else 1.0):
+			broadcast_strike(false)
+
+func host_strike_use(delta: float) -> void:
+	if strike.phase != Strike.LIVE:
+		return
+	var site := -1
+	var defusing := false
+	for id in using:
+		if not using[id] or not strike.is_alive(id):
+			continue
+		var where := _pos_of(id)
+		var flat := Vector2(where.x, where.z)
+		if strike.teams.get(id, -1) == strike.attacker_team() and strike.bomb == Strike.NO_BOMB:
+			for i in game.sites.size():
+				if flat.distance_to(Vector2(game.sites[i].x, game.sites[i].z)) <= Strike.SITE_RADIUS:
+					site = i
+		elif strike.teams.get(id, -1) == strike.defender_team() and strike.bomb == Strike.PLANTED:
+			if flat.distance_to(Vector2(strike.bomb_pos.x, strike.bomb_pos.z)) <= Strike.DEFUSE_RANGE:
+				defusing = true
+	var before := strike.bomb
+	strike.use(site, defusing, delta)
+	if before == Strike.NO_BOMB and strike.bomb == Strike.PLANTED:
+		strike.bomb_pos = game.sites[strike.bomb_site]
+	if before != strike.bomb:
+		broadcast_strike(false)
+
+func broadcast_strike(fresh: bool) -> void:
+	_strike_sync = 0.0
+	var state := strike.to_dict()
+	for id in ready_peers:
+		_rpc_strike.rpc_id(id, state, fresh)
+	apply_strike(state, fresh)
+
+# Host: new round. Everyone to their team's spawn, healed, walls and bullet holes gone.
+func host_strike_respawn() -> void:
+	walls.clear()
+	wall_counts.clear()
+	hoppers.clear()
+	for id in strike.teams:
+		var spot := game.team_spawn(strike, id)
+		if id == multiplayer.get_unique_id():
+			game.teleport_local(spot)
+		elif ready_peers.has(id):
+			_rpc_spawn.rpc_id(id, spot)
+	broadcast_strike(true)
+
+@rpc("authority", "reliable")
+func _rpc_strike(state: Dictionary, fresh: bool) -> void:
+	apply_strike(state, fresh)
+
+func apply_strike(state: Dictionary, fresh: bool) -> void:
+	strike_mode = true
+	strike.from_dict(state)
+	game.on_strike(fresh)
+
+func request_use(holding: bool) -> void:
+	if multiplayer.is_server():
+		using[1] = holding
+	elif is_online():
+		_rpc_use.rpc_id(1, holding)
+
+@rpc("any_peer", "reliable")
+func _rpc_use(holding: bool) -> void:
+	if multiplayer.is_server() and ready_peers.has(multiplayer.get_remote_sender_id()):
+		using[multiplayer.get_remote_sender_id()] = holding
+
+func request_team(team: int) -> void:
+	if multiplayer.is_server():
+		host_team(1, team)
+	elif is_online():
+		_rpc_team.rpc_id(1, team)
+
+@rpc("any_peer", "reliable")
+func _rpc_team(team: int) -> void:
+	if multiplayer.is_server():
+		host_team(multiplayer.get_remote_sender_id(), team)
+
+func host_team(sender: int, team: int) -> bool:
+	if not strike_mode or (sender != 1 and not ready_peers.has(sender)) or team < 0 or team > 1:
+		return false
+	if not strike.switch_team(sender, team):
+		return false
+	host_strike_respawn()
+	return true
+
+# --- walls ---------------------------------------------------------------------
+
+func request_wall(pos: Vector3, yaw: float) -> void:
+	if multiplayer.is_server():
+		host_wall(1, pos, yaw)
+	elif is_online():
+		_rpc_place_wall.rpc_id(1, pos, yaw)
+
+@rpc("any_peer", "reliable")
+func _rpc_place_wall(pos: Vector3, yaw: float) -> void:
+	if multiplayer.is_server():
+		host_wall(multiplayer.get_remote_sender_id(), pos, yaw)
+
+func _on_foot(id: int) -> bool:
+	if id == 1:
+		return game.local_car == null
+	return states.has(id) and states[id][3] == -1
+
+func host_wall(sender: int, pos: Vector3, yaw: float) -> bool:
+	if not pos.is_finite() or not is_finite(yaw) or game.player_of(sender) == null:
+		return false
+	if sender != 1 and not ready_peers.has(sender):
+		return false
+	if strike_mode and (not strike.is_alive(sender) or strike.phase == Strike.OVER):
+		return false
+	if not _on_foot(sender) or _pos_of(sender).distance_to(pos) > Paint.WALL_REACH:
+		return false
+	if wall_counts.get(sender, 0) >= Paint.WALLS_PER_ROUND:
+		return false
+	wall_counts[sender] = wall_counts.get(sender, 0) + 1
+	for id in ready_peers:
+		_rpc_wall.rpc_id(id, pos, yaw)
+	apply_wall(pos, yaw)
+	return true
+
+@rpc("authority", "reliable")
+func _rpc_wall(pos: Vector3, yaw: float) -> void:
+	apply_wall(pos, yaw)
+
+func apply_wall(pos: Vector3, yaw: float) -> void:
+	walls.append([pos, yaw])
+	while walls.size() > Paint.MAX_WALLS:
+		walls.pop_front()
+	game.add_wall(pos, yaw)
+
 # --- paintball ---------------------------------------------------------------
 
 static func now() -> float:
@@ -302,7 +486,10 @@ func _rpc_fire(from: Vector3, dir: Vector3) -> void:
 
 # The host decides everything. Returns true if the shot was fired.
 func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
-	if round.phase != Round.RUNNING:
+	if strike_mode:
+		if strike.phase != Strike.LIVE or not strike.is_alive(sender):
+			return false
+	elif round.phase != Round.RUNNING:
 		return false
 	var shooter := game.player_of(sender)
 	if shooter == null or (sender != 1 and not ready_peers.has(sender)):
@@ -327,12 +514,23 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 	var victim := 0
 	if not hit.is_empty() and hit.collider is Player:
 		victim = game.id_of(hit.collider)
-	var scored := victim != 0 and gate.try_score(victim, at)
-	if scored:
-		scores[sender] = scores.get(sender, 0) + 1
+	var scored := false
+	if strike_mode:
+		if victim != 0:
+			var before: int = strike.hp.get(victim, 0)
+			var eliminated := strike.damage(sender, victim)
+			scored = strike.hp.get(victim, 0) < before
+			if eliminated:
+				scores[sender] = scores.get(sender, 0) + 1
+	else:
+		scored = victim != 0 and gate.try_score(victim, at)
+		if scored:
+			scores[sender] = scores.get(sender, 0) + 1
 	for id in ready_peers:
 		_rpc_shot.rpc_id(id, sender, to, normal, victim if scored else 0, scores.get(sender, 0))
 	apply_shot(sender, to, normal, victim if scored else 0, scores.get(sender, 0))
+	if strike_mode and scored:
+		broadcast_strike(false)
 	return true
 
 @rpc("authority", "reliable")
@@ -344,7 +542,7 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 	game.show_shot(shooter, to, Paint.TRACER_COLOR)
 	if victim != 0:
 		var target := game.player_of(victim)
-		if target != null:
+		if target != null and not strike_mode:
 			target.hit_by(Paint.HIT_COLOR)
 		if victim == multiplayer.get_unique_id():
 			game.on_local_hit(Paint.HIT_COLOR)
@@ -353,7 +551,7 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 
 # Host: cars driven fast enough hit walkers. Called every physics frame.
 func host_check_rams(at := now()) -> void:
-	if round.phase != Round.RUNNING:
+	if strike_mode or round.phase != Round.RUNNING:
 		return
 	for car in game.cars:
 		var speed := absf(car.speed)
