@@ -321,6 +321,7 @@ func host_new_round() -> void:
 	nudge_gate = Paint.ScoreGate.new()
 	nudge_gate.gap = Paint.NUDGE_GAP
 	broadcast_round(true)
+	history.clear() # everyone is teleported: old positions must not be rewound to
 	var ids: Array = names.keys()
 	ids.sort()
 	for i in ids.size():
@@ -425,6 +426,7 @@ func host_strike_respawn() -> void:
 	for i in game.cars.size():
 		if game.cars[i].driver != 0:
 			set_driver(i, 0)
+	history.clear()
 	for id in strike.teams:
 		var spot := game.team_spawn(strike, id)
 		if id == multiplayer.get_unique_id():

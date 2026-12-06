@@ -16,8 +16,15 @@ func run(t) -> void:
 	a.player.global_position = Vector3(12, 0.1, 29)
 	var placed := await h.wait_until(func(): return host.net.states.has(a_id) and host.net.states[a_id][1].distance_to(Vector3(12, 0.1, 29)) < 1.5 and host.remotes[a_id].global_position.distance_to(Vector3(12, 0.1, 29)) < 1.5)
 	t.check(placed, "client is in place on the host")
-	host.player.global_position = Vector3(0, 0.1, 29)
-	await t.frames(3)
+	# Place the host player; re-place it until it stays (it may start on top of something and get pushed off).
+	for attempt in 10:
+		host.player.global_position = Vector3(0, 0.1, 29)
+		host.player.velocity = Vector3.ZERO
+		await t.frames(3)
+		if host.player.global_position.distance_to(Vector3(0, 0, 29)) < 0.5:
+			break
+	t.check(host.player.global_position.distance_to(Vector3(0, 0, 29)) < 0.5, "host player in place: %s" % str(host.player.global_position))
+	host.net.history.clear() # the test teleported it: no rewinding to where it was
 	a.net.request_fire(Vector3(12, 1.2, 29), Vector3(-1, 0, 0))
 	var hit := await h.wait_until(func(): return host.net.scores.get(a_id, 0) == 1 and a.net.scores.get(a_id, 0) == 1)
 	t.check(hit, "hit scores for the shooter on both peers")
