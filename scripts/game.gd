@@ -25,8 +25,10 @@ func _ready() -> void:
 	world.build()
 	player.position = SPAWN
 	add_child(player)
-	for spot in CAR_SPOTS:
+	for i in CAR_SPOTS.size():
+		var spot := CAR_SPOTS[i]
 		var c := Car.new()
+		c.base_color = Palette.COLORS[i]
 		c.position = Vector3(spot.x, 0.1, spot.y)
 		c.rotation.y = -PI / 2
 		add_child(c)

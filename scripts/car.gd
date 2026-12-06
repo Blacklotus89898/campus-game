@@ -13,6 +13,8 @@ const SIZE := Vector3(2.0, 1.2, 4.0)
 var speed := 0.0
 var driven := false
 var model := Node3D.new()
+var base_color := Color(0.15, 0.3, 0.8)
+var body_material := StandardMaterial3D.new()
 var driver := 0 # peer id of the driver, 0 when parked
 var puppet := false
 var net_pos := Vector3.ZERO
@@ -36,12 +38,19 @@ func _ready() -> void:
 	add_child(model)
 	net_pos = position
 	net_yaw = rotation.y
-	var body := World.make_mesh(Vector3(2.0, 0.7, 4.0), Color(0.15, 0.3, 0.8))
+	var body := World.make_mesh(Vector3(2.0, 0.7, 4.0), base_color)
+	body_material = body.mesh.material
 	body.position.y = 0.55
 	model.add_child(body)
 	var cabin := World.make_mesh(Vector3(1.8, 0.6, 1.8), Color(0.7, 0.85, 0.95))
 	cabin.position = Vector3(0, 1.2, 0.3)
 	model.add_child(cabin)
+
+func set_color(c: Color) -> void:
+	body_material.albedo_color = c
+
+func reset_color() -> void:
+	set_color(base_color)
 
 func _physics_process(delta: float) -> void:
 	if puppet:
