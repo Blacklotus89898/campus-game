@@ -44,6 +44,25 @@ func _ready() -> void:
 	menu.add_child(center)
 	add_child(menu)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_run_command_line(OS.get_cmdline_user_args())
+
+# Options after "--": --host[=port]  --join=address[:port]  --name=X  --report=seconds
+# --report prints the connection status after that many seconds and quits (for testing).
+func _run_command_line(args: PackedStringArray) -> void:
+	var options := {}
+	for a in args:
+		var kv := a.trim_prefix("--").split("=", true, 1)
+		options[kv[0]] = kv[1] if kv.size() > 1 else ""
+	var who: String = options.get("name", "Tester")
+	if options.has("host"):
+		start_host(who, parse_port(options.host))
+	elif options.has("join"):
+		var target := parse_address(options.join, parse_port(options.get("port", "")))
+		start_join(who, target[0], target[1])
+	if options.has("report") and game != null:
+		await get_tree().create_timer(float(options.report)).timeout
+		print("REPORT ", who, ": ", game.net.status(), " | players: ", game.net.names.values(), " | remotes: ", game.remotes.size())
+		get_tree().quit()
 
 func _button(text: String, action: Callable) -> Button:
 	var b := Button.new()
