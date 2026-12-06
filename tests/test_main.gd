@@ -1,6 +1,9 @@
 extends RefCounted
 
 func run(t) -> void:
+	t.check(Main.parse_port("8080") == 8080 and Main.parse_port("") == 7777 and Main.parse_port("80") == 7777, "port parsing")
+	t.check(Main.parse_address("1.2.3.4", 8080) == ["1.2.3.4", 8080], "address uses the port box")
+	t.check(Main.parse_address(" 1.2.3.4:9000 ", 8080) == ["1.2.3.4", 9000], "address:port wins")
 	var main := Main.new()
 	t.root.add_child(main)
 	t.check(main.game == null and main.menu.visible, "starts at the menu")

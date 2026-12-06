@@ -7,6 +7,7 @@ var menu := CanvasLayer.new()
 var message := Label.new()
 var name_edit := LineEdit.new()
 var address_edit := LineEdit.new()
+var port_edit := LineEdit.new()
 
 func _ready() -> void:
 	var box := VBoxContainer.new()
@@ -19,10 +20,15 @@ func _ready() -> void:
 	name_edit.text = "Player"
 	name_edit.placeholder_text = "Your name"
 	box.add_child(name_edit)
-	box.add_child(_button("Host a game (port %d)" % NetSession.DEFAULT_PORT, func(): start_host(name_edit.text)))
+	port_edit.text = str(NetSession.DEFAULT_PORT)
+	port_edit.placeholder_text = "Port (UDP)"
+	box.add_child(port_edit)
+	box.add_child(_button("Host a game on this port", func(): start_host(name_edit.text, parse_port(port_edit.text))))
 	address_edit.placeholder_text = "Host address, e.g. 192.168.1.100"
 	box.add_child(address_edit)
-	box.add_child(_button("Join", func(): start_join(name_edit.text, address_edit.text)))
+	box.add_child(_button("Join", func():
+		var target := parse_address(address_edit.text, parse_port(port_edit.text))
+		start_join(name_edit.text, target[0], target[1])))
 	box.add_child(_button("Play solo", start_solo))
 	var addresses := Label.new()
 	addresses.text = "Your addresses (tell friends): " + ", ".join(lan_addresses())
@@ -42,6 +48,18 @@ func _button(text: String, action: Callable) -> Button:
 	b.text = text
 	b.pressed.connect(action)
 	return b
+
+static func parse_port(text: String) -> int:
+	var p := text.strip_edges().to_int()
+	return p if p >= 1024 and p <= 65535 else NetSession.DEFAULT_PORT
+
+# "1.2.3.4" or "1.2.3.4:8080" -> [address, port]. A port after the colon wins.
+static func parse_address(text: String, default_port: int) -> Array:
+	var t := text.strip_edges()
+	if t.count(":") == 1:
+		var parts := t.split(":")
+		return [parts[0], parse_port(parts[1]) if parts[1].strip_edges() != "" else default_port]
+	return [t, default_port]
 
 static func lan_addresses() -> Array:
 	var out := []
