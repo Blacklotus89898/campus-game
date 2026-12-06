@@ -19,6 +19,8 @@ var scores: Dictionary = {} # id -> points
 var hoppers: Dictionary = {} # host: id -> Paint.Hopper
 var gate := Paint.ScoreGate.new() # host
 var nudge_gate := Paint.ScoreGate.new() # host
+var round := Round.new()
+var _resync := 0.0
 var ready_peers: Array[int] = []
 var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
 var address := ""
@@ -102,6 +104,7 @@ func status() -> String:
 	return "Connected to host: %d player(s)" % names.size()
 
 func _physics_process(delta: float) -> void:
+	_tick_round(delta)
 	var peer := multiplayer.multiplayer_peer
 	if peer is ENetMultiplayerPeer and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
 		_connecting_for += delta
@@ -186,6 +189,7 @@ func host_hello(id: int, player_name: String, color: int) -> void:
 		_rpc_joined.rpc_id(other, id, names[id], colors[id])
 	game.add_remote(id, names[id], colors[id])
 	ready_peers.append(id)
+	_rpc_round.rpc_id(id, round.phase, round.left, round.number, scores, false)
 
 @rpc("authority", "reliable")
 func _rpc_snapshot(roster: Dictionary, palette: Dictionary, drivers: Array, transforms: Array) -> void:
@@ -228,6 +232,58 @@ func _on_peer_left(id: int) -> void:
 	for other in ready_peers:
 		_rpc_left.rpc_id(other, id)
 
+# --- rounds -----------------------------------------------------------------
+
+func _tick_round(delta: float) -> void:
+	var authority := multiplayer.is_server()
+	var entered := round.tick(delta, authority)
+	if not authority:
+		return
+	if entered == Round.RUNNING:
+		host_new_round()
+	elif entered == Round.ENDED:
+		broadcast_round(false)
+	else:
+		_resync += delta
+		if _resync >= 5.0:
+			broadcast_round(false)
+
+func broadcast_round(fresh: bool) -> void:
+	_resync = 0.0
+	for id in ready_peers:
+		_rpc_round.rpc_id(id, round.phase, round.left, round.number, scores, fresh)
+	apply_round(round.phase, round.left, round.number, scores, fresh)
+
+# Host: scores and paint reset, everyone on foot goes to their own start spot.
+func host_new_round() -> void:
+	scores = {}
+	hoppers.clear()
+	gate = Paint.ScoreGate.new()
+	nudge_gate = Paint.ScoreGate.new()
+	nudge_gate.gap = Paint.NUDGE_GAP
+	broadcast_round(true)
+	var ids: Array = names.keys()
+	ids.sort()
+	for i in ids.size():
+		var spot := Game.start_spot(i)
+		if ids[i] == multiplayer.get_unique_id():
+			game.teleport_local(spot)
+		elif ready_peers.has(ids[i]):
+			_rpc_spawn.rpc_id(ids[i], spot)
+
+@rpc("authority", "reliable")
+func _rpc_spawn(spot: Vector3) -> void:
+	game.teleport_local(spot)
+
+@rpc("authority", "reliable")
+func _rpc_round(phase: int, left: float, number: int, all_scores: Dictionary, fresh: bool) -> void:
+	apply_round(phase, left, number, all_scores, fresh)
+
+func apply_round(phase: int, left: float, number: int, all_scores: Dictionary, fresh: bool) -> void:
+	round.apply(phase, left, number)
+	scores = all_scores.duplicate()
+	game.on_round(fresh)
+
 # --- paintball ---------------------------------------------------------------
 
 static func now() -> float:
@@ -246,6 +302,8 @@ func _rpc_fire(from: Vector3, dir: Vector3) -> void:
 
 # The host decides everything. Returns true if the shot was fired.
 func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
+	if round.phase != Round.RUNNING:
+		return false
 	var shooter := game.player_of(sender)
 	if shooter == null or (sender != 1 and not ready_peers.has(sender)):
 		return false
@@ -296,6 +354,8 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 
 # Host: cars driven fast enough hit walkers. Called every physics frame.
 func host_check_rams(at := now()) -> void:
+	if round.phase != Round.RUNNING:
+		return
 	for car in game.cars:
 		var speed := absf(car.speed)
 		if car.driver == 0 or speed < Paint.NUDGE_MIN:

@@ -24,6 +24,8 @@ var splats: Array[MeshInstance3D] = []
 var flash := ColorRect.new()
 var crosshair := Label.new()
 var scoreboard := Label.new()
+var round_label := Label.new()
+var banner := Label.new()
 var hopper_label := Label.new()
 var remotes: Dictionary = {} # peer id -> Player
 
@@ -87,6 +89,15 @@ func _add_light_and_hud() -> void:
 	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	flash.color = Color(0, 0, 0, 0)
 	hud.add_child(flash)
+	round_label.add_theme_font_size_override("font_size", 26)
+	round_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 10)
+	hud.add_child(round_label)
+	banner.add_theme_font_size_override("font_size", 40)
+	banner.add_theme_color_override("font_color", Color(1, 0.9, 0.4))
+	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 100)
+	banner.visible = false
+	hud.add_child(banner)
 	scoreboard.add_theme_font_size_override("font_size", 28)
 	scoreboard.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	scoreboard.visible = false
@@ -111,6 +122,39 @@ func scoreboard_text() -> String:
 	for i in ids.size():
 		lines.append("%d. %s  %d" % [i + 1, net.names.get(ids[i], "You"), net.scores.get(ids[i], 0)])
 	return "\n".join(lines)
+
+# Eight spread-out spots on open ground near the main street.
+static func start_spot(index: int) -> Vector3:
+	return Vector3(-35.0 + 10.0 * (index % 8), 0.1, 30.0)
+
+func teleport_local(spot: Vector3) -> void:
+	if local_car != null:
+		return
+	player.global_position = spot
+	player.velocity = Vector3.ZERO
+
+# The host's clock changed phase or restarted the round.
+func on_round(fresh: bool) -> void:
+	if fresh:
+		for s in splats:
+			s.queue_free()
+		splats.clear()
+		hopper = Paint.Hopper.new()
+		for p in [player] + remotes.values():
+			p.slow_left = 0.0
+			p.stun_left = 0.0
+			p.knock = Vector3.ZERO
+			p.body_material.albedo_color = p.own_color
+
+func banner_text() -> String:
+	if net.round.phase != Round.ENDED:
+		return ""
+	var ids := Round.winners(net.scores)
+	var who := []
+	for id in ids:
+		who.append(net.names.get(id, "You"))
+	var line := "No points this round" if ids.is_empty() else ("Winner: " if ids.size() == 1 else "Tie: ") + ", ".join(who) + " (%d)" % net.scores[ids[0]]
+	return "ROUND OVER\n%s\nNext round in %d" % [line, ceili(net.round.left)]
 
 func on_foot_ids(session: NetSession) -> Array:
 	var out := []
@@ -191,7 +235,10 @@ func _physics_process(delta: float) -> void:
 	player.view_yaw = camera.yaw
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
 	roster.text = net.status() + ("\n" + "\n".join(_roster_lines()) if not net.names.is_empty() else "")
-	scoreboard.visible = Input.is_action_pressed("scores")
+	round_label.text = "Round %d   %s" % [net.round.number, Round.clock_text(net.round.left)] if net.round.phase == Round.RUNNING else "Round %d" % net.round.number
+	banner.text = banner_text()
+	banner.visible = banner.text != ""
+	scoreboard.visible = Input.is_action_pressed("scores") or banner.visible
 	if scoreboard.visible:
 		scoreboard.text = "SCOREBOARD\n" + scoreboard_text()
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
