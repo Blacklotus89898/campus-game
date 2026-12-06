@@ -83,10 +83,13 @@ func step(throttle: float, steer: float, braking: bool, delta: float, drifting :
 		return
 	var grip := DRIFT_GRIP if drifting else GRIP
 	var wanted := forward * speed
-	if braking or (not drifting and (travel.length() < 0.5 or travel.angle_to(wanted) < SNAP_ANGLE)):
+	var flat := Vector3(travel.x, 0.0, travel.z)
+	var flat_wanted := Vector3(wanted.x, 0.0, wanted.z)
+	if braking or (not drifting and (flat.length() < 0.5 or flat.angle_to(flat_wanted) < SNAP_ANGLE)):
 		travel = wanted # not sliding: no lag
 	else:
-		travel = travel.lerp(wanted, 1.0 - exp(-grip * delta))
+		flat = flat.lerp(flat_wanted, 1.0 - exp(-grip * delta))
+		travel = Vector3(flat.x, wanted.y, flat.z) # climbing follows the floor at once
 	if is_on_floor():
 		velocity = travel
 	else:

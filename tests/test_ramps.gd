@@ -50,10 +50,17 @@ func run(t) -> void:
 	car.travel = Vector3.ZERO
 	car.velocity = Vector3.ZERO
 	var max_y := 0.0
+	var slope_lag := 0.0
+	var last_normal := Vector3.UP
 	for i in 450:
 		await t.physics_frame
 		car.step(1.0, 0.0, false, 1.0 / 60)
 		max_y = maxf(max_y, car.position.y)
+		var steady := car.is_on_floor() and car.get_floor_normal().is_equal_approx(last_normal)
+		last_normal = car.get_floor_normal() if car.is_on_floor() else Vector3.UP
+		if steady and car.get_floor_normal().y < 0.97:
+			slope_lag = maxf(slope_lag, rad_to_deg(car.travel.angle_to(-car.global_transform.basis.z.slide(car.get_floor_normal()))))
 	t.check(max_y > arts.top - 1.5, "car reaches the roof, max y=%f top=%f" % [max_y, arts.top])
 	var start := game.world.get_node_or_null("RampStart")
 	t.check(start != null and start.global_position.distance_to(Game.SPAWN) < 40.0, "stunt ramp near the spawn")
+	t.check(slope_lag < 3.0, "travel follows the slope on a ramp, lag=%f deg" % slope_lag)
