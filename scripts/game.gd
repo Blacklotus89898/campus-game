@@ -25,6 +25,14 @@ var flash := ColorRect.new()
 var crosshair := Label.new()
 var scoreboard := Label.new()
 var round_label := Label.new()
+var sfx := Sfx.new()
+var marker := Label.new()
+var marker_left := 0.0
+var feed := Label.new()
+var feed_lines: Array[String] = []
+var feed_left := 0.0
+var _last_beep := 0.0
+var _last_phase := -1
 var status := Label.new()
 var local_team := -1 # menu preference: -1 auto, 0 blue, 1 orange
 var sites: Array[Vector3] = []
@@ -77,7 +85,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -114,6 +122,17 @@ func _add_light_and_hud() -> void:
 	scoreboard.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	scoreboard.visible = false
 	hud.add_child(scoreboard)
+	add_child(sfx)
+	marker.text = "x"
+	marker.add_theme_font_size_override("font_size", 40)
+	marker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	marker.visible = false
+	hud.add_child(marker)
+	feed.add_theme_font_size_override("font_size", 20)
+	feed.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	feed.position.y += 60
+	feed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.add_child(feed)
 	crosshair.text = "+"
 	crosshair.add_theme_font_size_override("font_size", 30)
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -392,6 +411,31 @@ func add_splat(pos: Vector3, normal: Vector3, color: Color) -> void:
 	while splats.size() > Paint.MAX_SPLATS:
 		splats.pop_front().queue_free()
 
+# Sounds and the hit marker for a shot every peer heard. Local only.
+func on_shot_heard(shooter: int, victim: int) -> void:
+	var me := multiplayer.get_unique_id()
+	if shooter == me:
+		sfx.play("shot")
+		if victim != 0:
+			sfx.play("hit")
+			marker.visible = true
+			marker.modulate = Color.WHITE
+			marker_left = 0.2
+	elif victim == me:
+		sfx.play("hit")
+
+func add_feed(text: String, mine: bool) -> void:
+	feed_lines.append(text)
+	while feed_lines.size() > 5:
+		feed_lines.pop_front()
+	feed.text = "\n".join(feed_lines)
+	feed_left = 6.0
+	if mine:
+		sfx.play("kill")
+		marker.modulate = Color(1, 0.2, 0.2)
+		marker.visible = true
+		marker_left = 0.4
+
 func on_local_hit(color: Color) -> void:
 	flash.color = Color(color.r, color.g, color.b, 0.5)
 
@@ -400,6 +444,24 @@ func notify(text: String) -> void:
 	toast_left = 5.0
 
 func _physics_process(delta: float) -> void:
+	marker_left = maxf(marker_left - delta, 0.0)
+	marker.visible = marker_left > 0.0
+	feed_left = maxf(feed_left - delta, 0.0)
+	if feed_left == 0.0 and not feed_lines.is_empty():
+		feed_lines.clear()
+		feed.text = ""
+	if Input.is_action_just_pressed("mute"):
+		notify("Sound off" if sfx.toggle_mute() else "Sound on")
+	if net.strike_mode:
+		var s := net.strike
+		if s.phase != _last_phase:
+			_last_phase = s.phase
+			sfx.play("round" if s.phase == Strike.LIVE else ("win" if s.phase == Strike.OVER else "beep"))
+		if s.bomb == Strike.PLANTED:
+			_last_beep -= delta
+			if _last_beep <= 0.0:
+				sfx.play("beep")
+				_last_beep = clampf(s.bomb_left / 20.0, 0.15, 1.0)
 	toast_left = maxf(toast_left - delta, 0.0)
 	toast.visible = toast_left > 0.0
 	player.view_yaw = camera.yaw

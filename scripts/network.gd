@@ -313,6 +313,13 @@ func apply_round(phase: int, left: float, number: int, all_scores: Dictionary, f
 	scores = all_scores.duplicate()
 	game.on_round(fresh)
 
+@rpc("authority", "reliable")
+func _rpc_kill(killer: int, victim: int) -> void:
+	apply_kill(killer, victim)
+
+func apply_kill(killer: int, victim: int) -> void:
+	game.add_feed("%s > %s" % [names.get(killer, "?"), names.get(victim, "?")], killer == multiplayer.get_unique_id())
+
 # --- strike mode ---------------------------------------------------------------
 
 func _pos_of(id: int) -> Vector3:
@@ -522,6 +529,9 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 			scored = strike.hp.get(victim, 0) < before
 			if eliminated:
 				scores[sender] = scores.get(sender, 0) + 1
+				for id in ready_peers:
+					_rpc_kill.rpc_id(id, sender, victim)
+				apply_kill(sender, victim)
 	else:
 		scored = victim != 0 and gate.try_score(victim, at)
 		if scored:
@@ -539,6 +549,7 @@ func _rpc_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: i
 
 func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int) -> void:
 	scores[shooter] = score
+	game.on_shot_heard(shooter, victim)
 	game.show_shot(shooter, to, Paint.TRACER_COLOR)
 	if victim != 0:
 		var target := game.player_of(victim)
