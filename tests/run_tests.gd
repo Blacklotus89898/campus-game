@@ -17,6 +17,8 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	Settings.file = "user://test_run_settings.cfg"
+	Settings.reset()
 	for file in DirAccess.get_files_at("res://tests"):
 		if not (file.begins_with("test_") and file.ends_with(".gd")):
 			continue

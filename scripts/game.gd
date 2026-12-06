@@ -58,6 +58,7 @@ var hopper_label := Label.new()
 var remotes: Dictionary = {} # peer id -> Player
 var pause_panel := SettingsPanel.new()
 var minimap := Minimap.new()
+var sun: DirectionalLight3D
 var smokes: Array = [] # [centre, ends at, node]
 var blind_left := 0.0
 var area_ring: MeshInstance3D
@@ -91,9 +92,9 @@ func _ready() -> void:
 	_add_light_and_hud()
 
 func _add_light_and_hud() -> void:
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 35, 0)
-	sun.shadow_enabled = true
+	sun.shadow_enabled = Settings.shadows
 	add_child(sun)
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -190,7 +191,9 @@ func _add_light_and_hud() -> void:
 	hud.add_child(minimap)
 	pause_panel.visible = false
 	pause_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	pause_panel.changed.connect(func(): camera.fov = Settings.fov)
+	pause_panel.changed.connect(func():
+		camera.fov = Settings.fov
+		sun.shadow_enabled = Settings.shadows)
 	pause_panel.closed.connect(resume)
 	hud.add_child(pause_panel)
 	var resume_button := Button.new()

@@ -11,8 +11,13 @@ var sens_slider := HSlider.new()
 var fov_slider := HSlider.new()
 var volume_slider := HSlider.new()
 var invert_check := CheckBox.new()
+var fullscreen_check := CheckBox.new()
+var vsync_check := CheckBox.new()
+var shadows_check := CheckBox.new()
+var fps_button := OptionButton.new()
+var scale_slider := HSlider.new()
 var extra := VBoxContainer.new() # the pause menu adds its buttons here
-var save_path := Settings.PATH
+var save_path := ""
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -33,6 +38,32 @@ func _ready() -> void:
 	box.add_child(_slider_row("Volume", volume_slider, 0.0, 1.0, 0.05, Settings.volume, func(v: float):
 		Settings.volume = v
 		Settings.apply_volume()))
+	var video := HBoxContainer.new()
+	fullscreen_check.text = "Fullscreen (F11)"
+	fullscreen_check.toggled.connect(func(on: bool):
+		Settings.fullscreen = on
+		_store_video())
+	video.add_child(fullscreen_check)
+	vsync_check.text = "VSync"
+	vsync_check.toggled.connect(func(on: bool):
+		Settings.vsync = on
+		_store_video())
+	video.add_child(vsync_check)
+	shadows_check.text = "Shadows"
+	shadows_check.toggled.connect(func(on: bool):
+		Settings.shadows = on
+		_store_video())
+	video.add_child(shadows_check)
+	for fps in Settings.FPS_CHOICES:
+		fps_button.add_item("No FPS cap" if fps == 0 else "Max %d FPS" % fps, fps)
+	fps_button.item_selected.connect(func(i: int):
+		Settings.max_fps = fps_button.get_item_id(i)
+		_store_video())
+	video.add_child(fps_button)
+	box.add_child(video)
+	box.add_child(_slider_row("3D resolution (lower = faster)", scale_slider, 0.5, 1.0, 0.05, Settings.render_scale, func(v: float):
+		Settings.render_scale = v
+		Settings.apply_video()))
 	var keys_title := Label.new()
 	keys_title.text = "Keys (click, then press a key)"
 	box.add_child(keys_title)
@@ -54,7 +85,14 @@ func _ready() -> void:
 	var reset := Button.new()
 	reset.text = "Reset to defaults"
 	reset.pressed.connect(func():
+		var profile := [Settings.player_name, Settings.color, Settings.team, Settings.last_address, Settings.last_port]
 		Settings.reset()
+		Settings.player_name = profile[0]
+		Settings.color = profile[1]
+		Settings.team = profile[2]
+		Settings.last_address = profile[3]
+		Settings.last_port = profile[4]
+		Settings.apply_video()
 		Settings.apply_keys()
 		Settings.apply_volume()
 		sync_from_settings()
@@ -67,7 +105,7 @@ func _ready() -> void:
 	box.add_child(row)
 	box.add_child(extra)
 	add_child(box)
-	refresh_keys()
+	sync_from_settings()
 
 func _slider_row(text: String, slider: HSlider, lo: float, hi: float, step_size: float, value: float, setter: Callable) -> Control:
 	var row := HBoxContainer.new()
@@ -98,6 +136,11 @@ func sync_from_settings() -> void:
 	fov_slider.set_value_no_signal(Settings.fov)
 	volume_slider.set_value_no_signal(Settings.volume)
 	invert_check.set_pressed_no_signal(Settings.invert_y)
+	fullscreen_check.set_pressed_no_signal(Settings.fullscreen)
+	vsync_check.set_pressed_no_signal(Settings.vsync)
+	shadows_check.set_pressed_no_signal(Settings.shadows)
+	fps_button.select(maxi(fps_button.get_item_index(Settings.max_fps), 0))
+	scale_slider.set_value_no_signal(Settings.render_scale)
 	refresh_keys()
 
 func refresh_keys() -> void:
@@ -123,6 +166,10 @@ func take_key(event: InputEventKey) -> bool:
 func _input(event: InputEvent) -> void:
 	if visible and event is InputEventKey and take_key(event):
 		get_viewport().set_input_as_handled()
+
+func _store_video() -> void:
+	Settings.apply_video()
+	_store()
 
 func _store() -> void:
 	Settings.clamp_all()

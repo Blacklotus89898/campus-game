@@ -14,3 +14,11 @@ func _enter_tree() -> void:
 	Settings.load_from()
 	Settings.apply_keys()
 	Settings.apply_volume()
+	Settings.apply_video.call_deferred()
+
+# F11 anywhere: fullscreen on/off (saved).
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F11:
+		Settings.fullscreen = not Settings.fullscreen
+		Settings.apply_video()
+		Settings.save()

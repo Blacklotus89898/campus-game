@@ -17,6 +17,7 @@ func add_peer(label: String) -> Game:
 	tree.set_multiplayer(SceneMultiplayer.new(), NodePath("/root/" + label))
 	var game := Game.new()
 	game.name = "Game"
+	game.net.check_moves = false # tests teleport players; test_anticheat turns it back on
 	viewport.add_child(game)
 	viewports.append(viewport)
 	peers[label] = game

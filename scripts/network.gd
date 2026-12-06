@@ -46,12 +46,43 @@ var connect_timeout := 10.0
 var _connecting_for := 0.0
 var _joining_for := 0.0
 var _frame := 0
+var version := "" # the game version (Main.VERSION); peers must match
+var verified: Array[int] = [] # host: peers whose version matched
+var last_ok: Dictionary = {} # host: id -> [time, position] of the last accepted state
+var corrections: Dictionary = {} # host: id -> times a move was refused (for logs and tests)
+var check_moves := true # host: refuse impossible moves
+const MAX_FOOT_SPEED := 22.0 # m/s, with slack over running and knock-backs
+const MAX_CAR_SPEED := 40.0
+const MOVE_SLACK := 3.0 # metres allowed on top, for jitter
+const VERSION_TAG := "CGV:"
+const REFUSE_TAG := "CGX:"
 
 func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
 	multiplayer.server_disconnected.connect(_on_server_gone)
 	multiplayer.peer_disconnected.connect(_on_peer_left)
+	if multiplayer is SceneMultiplayer:
+		(multiplayer as SceneMultiplayer).peer_packet.connect(_on_packet)
+
+# Raw packets (not RPCs) carry the version check, so they work between any two versions.
+func _on_packet(id: int, data: PackedByteArray) -> void:
+	var text := data.get_string_from_utf8()
+	if multiplayer.is_server() and text.begins_with(VERSION_TAG):
+		var theirs := text.trim_prefix(VERSION_TAG)
+		if theirs == version:
+			if not verified.has(id):
+				verified.append(id)
+		else:
+			(multiplayer as SceneMultiplayer).send_bytes((REFUSE_TAG + version).to_utf8_buffer(), id)
+			get_tree().create_timer(0.5).timeout.connect(func():
+				var peer := multiplayer.multiplayer_peer
+				if peer is ENetMultiplayerPeer and multiplayer.is_server():
+					peer.disconnect_peer(id))
+	elif not multiplayer.is_server() and text.begins_with(REFUSE_TAG):
+		var theirs := text.trim_prefix(REFUSE_TAG)
+		leave()
+		connection_lost.emit("Wrong version: the host has %s, you have %s. Everyone needs the same version." % [theirs if theirs != "" else "?", version if version != "" else "?"])
 
 func is_online() -> bool:
 	var peer := multiplayer.multiplayer_peer
@@ -106,6 +137,8 @@ func leave() -> void:
 	nudge_gate = Paint.ScoreGate.new()
 	nudge_gate.gap = Paint.NUDGE_GAP
 	ready_peers.clear()
+	verified.clear()
+	last_ok.clear()
 	states.clear()
 	for c in game.cars:
 		c.driver = 0
@@ -198,6 +231,8 @@ func handle_state(sender: int, pos: Vector3, yaw: float, car_idx: int, speed: fl
 	# Only the driver may move a car.
 	if car_idx >= 0 and (car_idx >= game.cars.size() or game.cars[car_idx].driver != sender):
 		return
+	if not move_ok(sender, pos, car_idx >= 0, now()):
+		return
 	states[sender] = [sender, pos, yaw, car_idx, speed]
 	game.apply_state(sender, pos, yaw, car_idx, speed)
 
@@ -209,6 +244,8 @@ func _rpc_tick(all: Array) -> void:
 # --- joining and leaving -----------------------------------------------------
 
 func _on_connected() -> void:
+	if multiplayer is SceneMultiplayer:
+		(multiplayer as SceneMultiplayer).send_bytes((VERSION_TAG + version).to_utf8_buffer(), 1)
 	_rpc_hello.rpc_id(1, local_name, game.local_color, game.local_team)
 
 func _on_failed() -> void:
@@ -225,7 +262,7 @@ func _rpc_hello(player_name: String, color: int, team: int) -> void:
 		host_hello(multiplayer.get_remote_sender_id(), player_name, color, team)
 
 func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
-	if names.has(id):
+	if names.has(id) or not verified.has(id):
 		return
 	names[id] = clean(player_name)
 	colors[id] = Palette.clamp_index(color)
@@ -283,6 +320,8 @@ func _on_peer_left(id: int) -> void:
 	if not multiplayer.is_server():
 		return
 	ready_peers.erase(id) # first, so nothing is sent to the peer that left
+	verified.erase(id)
+	last_ok.erase(id)
 	states.erase(id)
 	hoppers.erase(id)
 	scores.erase(id)
@@ -414,7 +453,34 @@ func host_new_round() -> void:
 		if ids[i] == multiplayer.get_unique_id():
 			game.teleport_local(spot)
 		elif ready_peers.has(ids[i]):
-			_rpc_spawn.rpc_id(ids[i], spot)
+			host_send_spawn(ids[i], spot)
+
+# Host: is this move possible since the last accepted one? If not, the client is put back.
+func move_ok(sender: int, pos: Vector3, driving: bool, at: float) -> bool:
+	if not pos.is_finite():
+		return false
+	if not check_moves:
+		return true
+	var frozen := strike_mode and strike.phase == Strike.WARMUP and not driving
+	if last_ok.has(sender):
+		var t: float = last_ok[sender][0]
+		var from: Vector3 = last_ok[sender][1]
+		var dt := clampf(at - t, 0.0, 2.0)
+		var flat := Vector2(pos.x - from.x, pos.z - from.z).length()
+		var limit := (0.0 if frozen else (MAX_CAR_SPEED if driving else MAX_FOOT_SPEED)) * dt + MOVE_SLACK
+		if flat > limit or pos.y > from.y + 12.0 + 10.0 * dt:
+			corrections[sender] = corrections.get(sender, 0) + 1
+			if ready_peers.has(sender):
+				_rpc_spawn.rpc_id(sender, from)
+			last_ok[sender] = [at, from]
+			return false
+	last_ok[sender] = [at, pos]
+	return true
+
+# Host: move a client somewhere (spawns), and expect its next state there.
+func host_send_spawn(id: int, spot: Vector3) -> void:
+	last_ok[id] = [now(), spot]
+	_rpc_spawn.rpc_id(id, spot)
 
 @rpc("authority", "reliable")
 func _rpc_spawn(spot: Vector3) -> void:
@@ -517,7 +583,7 @@ func host_strike_respawn() -> void:
 		if id == multiplayer.get_unique_id():
 			game.teleport_local(spot)
 		elif ready_peers.has(id):
-			_rpc_spawn.rpc_id(id, spot)
+			host_send_spawn(id, spot)
 		elif bots.has(id):
 			bots[id].teleport(spot)
 	host_reset_packs()

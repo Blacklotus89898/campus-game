@@ -20,6 +20,7 @@ var small_check := CheckBox.new()
 var bots_button := OptionButton.new()
 var settings_panel := SettingsPanel.new()
 var main_box: VBoxContainer
+var remember := true # save name/colour/address when a game starts (not for command-line test runs)
 
 func _ready() -> void:
 	var box := VBoxContainer.new()
@@ -97,7 +98,29 @@ func _ready() -> void:
 	menu.add_child(center)
 	add_child(menu)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	load_profile()
+	remember = OS.get_cmdline_user_args().is_empty()
 	_run_command_line(OS.get_cmdline_user_args())
+
+# The menu starts as you left it.
+func load_profile() -> void:
+	name_edit.text = Settings.player_name
+	pick_color(Settings.color)
+	pick_team(Settings.team)
+	address_edit.text = Settings.last_address
+	port_edit.text = str(Settings.last_port)
+	refresh_codes()
+
+func save_profile() -> void:
+	if not remember:
+		return
+	Settings.player_name = NetSession.clean(name_edit.text)
+	Settings.color = color_index
+	Settings.team = team_pick
+	Settings.last_address = address_edit.text.strip_edges()
+	Settings.last_port = parse_port(port_edit.text)
+	Settings.clamp_all()
+	Settings.save()
 
 func pick_team(t: int) -> void:
 	team_pick = clampi(t, -1, 1)
@@ -209,10 +232,12 @@ func _begin() -> void:
 	if game != null:
 		return
 	message.text = ""
+	save_profile()
 	game = Game.new()
 	game.name = "Game" # RPC paths must match on every machine
 	game.local_color = color_index
 	game.local_team = team_pick
+	game.net.version = VERSION
 	add_child(game)
 	game.net.connection_lost.connect(func(reason: String): leave(reason))
 	menu.visible = false
