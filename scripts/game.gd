@@ -15,6 +15,8 @@ var local_car: Car
 var camera := FollowCamera.new()
 var prompt := Label.new()
 var roster := Label.new()
+var toast := Label.new()
+var toast_left := 0.0
 var net := NetSession.new()
 var remotes: Dictionary = {} # peer id -> Player
 
@@ -67,11 +69,21 @@ func _add_light_and_hud() -> void:
 	prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 80)
 	prompt.visible = false
 	hud.add_child(prompt)
+	toast.add_theme_font_size_override("font_size", 26)
+	toast.add_theme_color_override("font_color", Color(1, 0.9, 0.4))
+	toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60)
+	hud.add_child(toast)
 	roster.position = Vector2(12, 52)
 	hud.add_child(roster)
 	add_child(hud)
 
-func _physics_process(_delta: float) -> void:
+func notify(text: String) -> void:
+	toast.text = text
+	toast_left = 5.0
+
+func _physics_process(delta: float) -> void:
+	toast_left = maxf(toast_left - delta, 0.0)
+	toast.visible = toast_left > 0.0
 	player.view_yaw = camera.yaw
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
 	roster.text = net.status() + ("
@@ -156,9 +168,11 @@ func add_remote(id: int, display_name: String) -> void:
 	p.position = SPAWN
 	add_child(p)
 	remotes[id] = p
+	notify("%s joined" % display_name)
 
 func remove_remote(id: int) -> void:
 	if remotes.has(id):
+		notify("%s left" % remotes[id].display_name)
 		remotes[id].queue_free()
 		remotes.erase(id)
 

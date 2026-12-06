@@ -11,6 +11,9 @@ func run(t) -> void:
 	t.check(host.net.names.size() == 2 and host.net.names[a_id] == "A", "host roster has both")
 	t.check(a.remotes.has(1) and a.net.names[1] == "Host", "client sees the host")
 	t.check(host.remotes.has(a_id), "host sees the client")
+	await t.frames(2)
+	t.check(host.toast.visible and host.toast.text == "A joined", "host is told who joined")
+	t.check(a.toast.visible, "client is told too")
 
 	# Movement is mirrored both ways.
 	a.player.global_position = Vector3(30, 0.1, 29)
