@@ -15,6 +15,7 @@ var color_buttons: Array[Button] = []
 var team_pick := -1
 var strike_check := CheckBox.new()
 var team_button := OptionButton.new()
+var codes_label := Label.new()
 
 func _ready() -> void:
 	var box := VBoxContainer.new()
@@ -55,16 +56,20 @@ func _ready() -> void:
 	port_edit.placeholder_text = "Port (UDP)"
 	box.add_child(port_edit)
 	box.add_child(_button("Host a game on this port", func(): start_host(name_edit.text, parse_port(port_edit.text))))
-	address_edit.placeholder_text = "Host address, e.g. 192.168.1.100"
+	address_edit.placeholder_text = "Room code, or address e.g. 192.168.1.100"
 	box.add_child(address_edit)
 	box.add_child(_button("Join", func():
-		var target := parse_address(address_edit.text, parse_port(port_edit.text))
+		var target := resolve_target(address_edit.text, parse_port(port_edit.text))
 		start_join(name_edit.text, target[0], target[1])))
 	box.add_child(_button("Play solo", start_solo))
 	var addresses := Label.new()
 	addresses.text = "Your addresses (tell friends): " + ", ".join(lan_addresses())
 	addresses.autowrap_mode = TextServer.AUTOWRAP_WORD
 	box.add_child(addresses)
+	codes_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	box.add_child(codes_label)
+	port_edit.text_changed.connect(func(_t: String): refresh_codes())
+	refresh_codes()
 	message.add_theme_color_override("font_color", Color(1, 0.7, 0.3))
 	box.add_child(message)
 	var center := CenterContainer.new()
@@ -101,7 +106,7 @@ func _run_command_line(args: PackedStringArray) -> void:
 	if options.has("host"):
 		start_host(who, parse_port(options.host))
 	elif options.has("join"):
-		var target := parse_address(options.join, parse_port(options.get("port", "")))
+		var target := resolve_target(options.join, parse_port(options.get("port", "")))
 		start_join(who, target[0], target[1])
 	if options.has("report") and game != null:
 		await get_tree().create_timer(float(options.report)).timeout
@@ -128,6 +133,26 @@ static func parse_address(text: String, default_port: int) -> Array:
 		var parts := t.split(":")
 		return [parts[0], parse_port(parts[1]) if parts[1].strip_edges() != "" else default_port]
 	return [t, default_port]
+
+# A room code or an address -> [address, port].
+static func resolve_target(text: String, default_port: int) -> Array:
+	var code := RoomCode.decode(text)
+	if not code.is_empty() and not text.contains("."):
+		return [code.ip, code.port]
+	return parse_address(text, default_port)
+
+# Room codes for this machine's addresses, best first (home/campus Wi-Fi, then Tailscale).
+static func room_codes(port: int) -> Array:
+	var out := []
+	for ip in lan_addresses():
+		var code := RoomCode.encode(ip, port)
+		if code != "":
+			out.append("%s  (%s)" % [code, ip])
+	return out
+
+func refresh_codes() -> void:
+	var codes := room_codes(parse_port(port_edit.text))
+	codes_label.text = "Room code to share: " + (", ".join(codes) if not codes.is_empty() else "none (no network found)")
 
 static func lan_addresses() -> Array:
 	var out := []

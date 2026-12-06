@@ -26,7 +26,7 @@ func run(t) -> void:
 				inside = true
 		t.check(inside, "building %d ramp ends at its roof" % int(entry.id))
 
-	t.check(clipped <= 6, "at most 6 ramps clip a neighbour, got %d" % clipped)
+	t.check(clipped <= 3, "at most 3 ramps (a 45 m tower and a twin pair) clip a neighbour, got %d" % clipped)
 
 	# Geometry: a ray down the middle hits the slope at half height.
 	var w := Ramps.wedge("T", Vector3(0, 0, 0), Vector2(1, 0), 20.0, 6.0, 8.0)
@@ -67,3 +67,22 @@ func run(t) -> void:
 	var start := game.world.get_node_or_null("RampStart")
 	t.check(start != null and start.global_position.distance_to(Game.SPAWN) < 40.0, "stunt ramp near the spawn")
 	t.check(slope_lag < 3.0, "travel follows the slope on a ramp, lag=%f deg" % slope_lag)
+
+	# Every face of a wedge looks outward (the solid is convex, so every corner lies behind every face).
+	var wedge := Ramps.wedge("W", Vector3(0, 0, 0), Vector2(0, -1), 20.0, 6.0, 8.0)
+	var mesh_instance: MeshInstance3D
+	for child in wedge.get_children():
+		if child is MeshInstance3D:
+			mesh_instance = child
+	var arrays := (mesh_instance.mesh as ArrayMesh).surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var inside_out := 0
+	for i in range(0, verts.size(), 3):
+		var n := normals[i]
+		for v in verts:
+			if n.dot(v - verts[i]) > 0.01:
+				inside_out += 1
+				break
+	t.check(verts.size() > 0 and inside_out == 0, "no wedge face is inside out (%d bad)" % inside_out)
+	wedge.free()

@@ -70,3 +70,33 @@ func run(t) -> void:
 		await t.physics_frame
 		car.step(0.0, 0.0, true, DT, true)
 	t.check(car.speed == 0.0, "full brake still stops while drifting")
+
+	# No drifting in reverse.
+	car.position = Vector3(0, 0.1, 40)
+	car.rotation = Vector3.ZERO
+	car.velocity = Vector3.ZERO
+	car.speed = -Car.MAX_REVERSE
+	car.travel = -car.global_transform.basis.z * car.speed
+	for i in 30:
+		await t.physics_frame
+		car.step(-1.0, 1.0, false, DT, true)
+	var back := car.global_transform.basis.z
+	t.check(rad_to_deg(back.angle_to(car.travel)) < 5.0, "reverse does not drift, angle=%f" % rad_to_deg(back.angle_to(car.travel)))
+
+	# A slide carries on in the air: start a drift, then lift the car off the ground.
+	car.position = Vector3(0, 0.1, 40)
+	car.rotation = Vector3.ZERO
+	car.velocity = Vector3.ZERO
+	car.speed = 15.0
+	car.travel = -car.global_transform.basis.z * 15.0
+	for i in 20:
+		await t.physics_frame
+		car.step(1.0, 1.0, false, DT, true)
+	var before_air := Vector3(car.travel.x, 0.0, car.travel.z)
+	car.position.y += 30.0
+	for i in 3: # the first step still remembers the floor
+		await t.physics_frame
+		car.step(1.0, 0.0, false, DT, true)
+	var air := Vector3(car.velocity.x, 0.0, car.velocity.z)
+	var heading_air := -car.global_transform.basis.z
+	t.check(not car.is_on_floor() and rad_to_deg(air.angle_to(heading_air)) > 10.0 and rad_to_deg(air.angle_to(before_air)) < 10.0, "airborne slide keeps its direction (%f from heading)" % rad_to_deg(air.angle_to(heading_air)))

@@ -26,6 +26,9 @@ var using: Dictionary = {} # host: id -> holding the use key
 var walls: Array = [] # [pos, yaw] of every wall in the world
 var wall_counts: Dictionary = {} # host: id -> walls placed this round
 var _strike_sync := 0.0
+var ping_ms := -1.0 # client: round trip to the host, smoothed; -1 until measured
+var _ping_timer := 0.0
+const PING_EVERY := 2.0
 var rng := RandomNumberGenerator.new()
 var history: Dictionary = {} # host: id -> [[time, position], ...] for lag compensation
 var _resync := 0.0
@@ -117,7 +120,7 @@ func status() -> String:
 		return "Hosting: %d player(s)" % names.size()
 	if names.is_empty():
 		return "Connected, joining ..."
-	return "Connected to host: %d player(s)" % names.size()
+	return "Connected to host: %d player(s)%s" % [names.size(), "" if ping_ms < 0.0 else ", ping %d ms" % int(ping_ms)]
 
 func _physics_process(delta: float) -> void:
 	if multiplayer.is_server():
@@ -141,6 +144,11 @@ func _physics_process(delta: float) -> void:
 			return
 	else:
 		_joining_for = 0.0
+	if not multiplayer.is_server():
+		_ping_timer -= delta
+		if _ping_timer <= 0.0:
+			_ping_timer = PING_EVERY
+			_rpc_ping.rpc_id(1, now())
 	_frame += 1
 	if _frame % STATE_EVERY != 0:
 		return
@@ -154,6 +162,19 @@ func _physics_process(delta: float) -> void:
 			_rpc_tick.rpc_id(id, all)
 	else:
 		_rpc_state.rpc_id(1, s[0], s[1], s[2], s[3])
+
+@rpc("any_peer", "unreliable")
+func _rpc_ping(sent: float) -> void:
+	if multiplayer.is_server():
+		_rpc_pong.rpc_id(multiplayer.get_remote_sender_id(), sent)
+
+@rpc("authority", "unreliable")
+func _rpc_pong(sent: float) -> void:
+	record_ping(now() - sent)
+
+func record_ping(seconds: float) -> void:
+	var ms := clampf(seconds * 1000.0, 0.0, 5000.0)
+	ping_ms = ms if ping_ms < 0.0 else lerpf(ping_ms, ms, 0.3)
 
 @rpc("any_peer", "unreliable_ordered")
 func _rpc_state(pos: Vector3, yaw: float, car_idx: int, speed: float) -> void:
@@ -242,6 +263,8 @@ func _rpc_joined(id: int, player_name: String, color: int) -> void:
 @rpc("authority", "reliable")
 func _rpc_left(id: int) -> void:
 	names.erase(id)
+	colors.erase(id)
+	scores.erase(id)
 	game.remove_remote(id)
 
 func _on_peer_left(id: int) -> void:

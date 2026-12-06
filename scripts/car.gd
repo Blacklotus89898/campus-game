@@ -26,6 +26,14 @@ var puppet := false
 var net_pos := Vector3.ZERO
 var net_yaw := 0.0
 var net_speed := 0.0
+var smoother := NetSmoother.new()
+
+# A position from the network: remembered, and drawn smoothly a moment later.
+func push_net(pos: Vector3, yaw: float) -> void:
+	net_pos = pos
+	net_yaw = yaw
+	if smoother.push(NetSession.now(), pos, yaw):
+		global_position = pos
 
 static func next_speed(current: float, throttle: float, braking: bool, delta: float) -> float:
 	if braking:
@@ -60,8 +68,13 @@ func reset_color() -> void:
 
 func _physics_process(delta: float) -> void:
 	if puppet:
-		global_position = global_position.lerp(net_pos, 0.35)
-		rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
+		if smoother.size() >= 2:
+			var s := smoother.sample(NetSession.now() - NetSmoother.DELAY)
+			global_position = s[0]
+			rotation.y = s[1]
+		else:
+			global_position = global_position.lerp(net_pos, 0.35)
+			rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
 		speed = net_speed
 	elif driven:
 		step(Input.get_axis("back", "forward"), Input.get_axis("right", "left"), Input.is_action_pressed("brake"), delta, Input.is_action_pressed("run"))
@@ -71,7 +84,7 @@ func _physics_process(delta: float) -> void:
 # steer: +1 turns left. Steering scales with speed and flips in reverse.
 func step(throttle: float, steer: float, braking: bool, delta: float, drifting := false) -> void:
 	speed = next_speed(speed, throttle, braking, delta)
-	drifting = drifting and not braking and absf(speed) >= DRIFT_MIN_SPEED
+	drifting = drifting and not braking and speed >= DRIFT_MIN_SPEED # forward only
 	rotate_y(steer * TURN * (DRIFT_TURN if drifting else 1.0) * clampf(speed / 6.0, -1.0, 1.0) * delta)
 	var normal := get_floor_normal() if is_on_floor() else Vector3.UP
 	var forward := (-global_transform.basis.z).slide(normal).normalized()
@@ -93,7 +106,7 @@ func step(throttle: float, steer: float, braking: bool, delta: float, drifting :
 	if is_on_floor():
 		velocity = travel
 	else:
-		velocity = Vector3(forward.x * speed, velocity.y - GRAVITY * delta, forward.z * speed)
+		velocity = Vector3(travel.x, velocity.y - GRAVITY * delta, travel.z) # a slide carries on in the air
 	move_and_slide()
 	if is_on_wall():
 		speed = get_real_velocity().dot(forward)

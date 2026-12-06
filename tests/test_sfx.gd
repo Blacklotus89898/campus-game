@@ -8,6 +8,8 @@ func run(t) -> void:
 		for i in range(0, s.data.size(), 2):
 			peak = maxi(peak, absi(s.data.decode_s16(i)))
 		t.check(peak > 3000 and peak < 32768, "%s is audible, not clipped (%d)" % [kind, peak])
+	t.check(Sfx.volume_for(0.0) == 0.0 and Sfx.volume_for(60.0) < Sfx.volume_for(6.0) and Sfx.volume_for(9999.0) == -30.0, "far sounds are quieter, with a floor")
+	t.check(Sfx.make("boom").data.size() > Sfx.make("shot").data.size(), "the bomb is a long sound")
 	var game := Game.new()
 	t.root.add_child(game)
 	await t.frames(3)

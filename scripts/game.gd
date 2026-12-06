@@ -42,6 +42,8 @@ var building_outlines: Array = []
 var pack_spots: Array[Vector3] = []
 var pack_nodes: Array[MeshInstance3D] = []
 var cover_plan: Array = []
+var spectate_index := 0
+var _last_bomb := 0
 var bomb_mark := MeshInstance3D.new()
 var _using := false
 var banner := Label.new()
@@ -127,6 +129,7 @@ func _add_light_and_hud() -> void:
 	scoreboard.visible = false
 	hud.add_child(scoreboard)
 	add_child(sfx)
+	player.jumped.connect(func(): sfx.play("jump"))
 	marker.text = "x"
 	marker.add_theme_font_size_override("font_size", 40)
 	marker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -357,12 +360,26 @@ func on_strike(fresh: bool) -> void:
 	bomb_mark.visible = s.bomb == Strike.PLANTED
 	bomb_mark.position = s.bomb_pos + Vector3.UP * 0.3
 
+# Who an eliminated player watches: living teammates first, then anyone alive. Click to switch.
 func _spectate_target(s: Strike) -> Node3D:
 	var me := multiplayer.get_unique_id()
+	var mates: Array = []
+	var others: Array = []
 	for id in s.teams:
-		if id != me and s.teams[id] == s.teams.get(me, -1) and s.is_alive(id):
-			return player_of(id)
-	return player
+		if id != me and s.is_alive(id) and player_of(id) != null:
+			(mates if s.teams[id] == s.teams.get(me, -1) else others).append(id)
+	mates.sort()
+	others.sort()
+	var pool := mates if not mates.is_empty() else others
+	if pool.is_empty():
+		return player
+	return player_of(pool[spectate_index % pool.size()])
+
+func cycle_spectate() -> void:
+	if not net.strike_mode or net.strike.is_alive(multiplayer.get_unique_id()):
+		return
+	spectate_index += 1
+	camera.target = _spectate_target(net.strike)
 
 func strike_banner_text() -> String:
 	var s := net.strike
@@ -381,7 +398,7 @@ func strike_status_text() -> String:
 		return ""
 	var role := "ATTACK" if s.teams[me] == s.attacker_team() else "DEFEND"
 	var line := "%s %s   HP %d" % [Strike.TEAM_NAMES[s.teams[me]], role, s.hp.get(me, 0)]
-	if not s.is_alive(me) and s.phase == Strike.LIVE:
+	if not s.is_alive(me) and s.phase != Strike.WARMUP:
 		line += "   (out until next round)"
 	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
 	if s.phase == Strike.WARMUP:
@@ -492,6 +509,10 @@ func add_splat(pos: Vector3, normal: Vector3, color: Color) -> void:
 # Sounds and the hit marker for a shot every peer heard. Local only.
 func on_shot_heard(shooter: int, victim: int) -> void:
 	var me := multiplayer.get_unique_id()
+	var from_player := player_of(shooter)
+	var far := 0.0 if from_player == null or shooter == me else player.global_position.distance_to(from_player.global_position)
+	if shooter != me:
+		sfx.play("shot", Sfx.volume_for(far))
 	if shooter == me:
 		sfx.play("shot")
 		if victim != 0:
@@ -535,6 +556,13 @@ func _physics_process(delta: float) -> void:
 		if s.phase != _last_phase:
 			_last_phase = s.phase
 			sfx.play("round" if s.phase == Strike.LIVE else ("win" if s.phase == Strike.OVER else "beep"))
+		if s.bomb != _last_bomb:
+			_last_bomb = s.bomb
+			if s.bomb == Strike.DEFUSED:
+				sfx.play("defuse")
+			elif s.bomb == Strike.EXPLODED:
+				sfx.play("boom")
+				flash.color = Color(1.0, 0.6, 0.2, 0.7)
 		if s.bomb == Strike.PLANTED:
 			_last_beep -= delta
 			if _last_beep <= 0.0:
@@ -569,6 +597,8 @@ func _physics_process(delta: float) -> void:
 		scoreboard.text = "SCOREBOARD\n" + (strike_scoreboard_text() if net.strike_mode else scoreboard_text())
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
 	hopper_label.text = "Ammo: " + "|".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
+	if Input.is_action_just_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		cycle_spectate()
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		try_fire()
 	if Input.is_action_just_pressed("interact"):
@@ -665,15 +695,13 @@ func apply_state(id: int, pos: Vector3, yaw: float, car_idx: int, speed: float) 
 		return
 	if car_idx >= 0 and car_idx < cars.size():
 		var c := cars[car_idx]
-		c.net_pos = pos
-		c.net_yaw = yaw
+		c.push_net(pos, yaw)
 		c.net_speed = speed
 		r.visible = false
 		r.collider.set_deferred("disabled", true)
-		r.net_pos = pos
+		r.push_net(pos, yaw)
 	else:
 		var alive := not net.strike_mode or net.strike.is_alive(id)
 		r.visible = alive
 		r.collider.set_deferred("disabled", not alive)
-		r.net_pos = pos
-		r.net_yaw = yaw
+		r.push_net(pos, yaw)

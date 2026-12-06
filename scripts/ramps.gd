@@ -3,6 +3,7 @@ extends RefCounted
 ## Wedge ramps up to the flat roofs of three low buildings, plus one stunt ramp near the spawn.
 ## Everything is computed from the map data, so every peer builds the same ramps.
 
+const SHIFTS: Array[float] = [0.0, 3.0, -3.0, 6.0, -6.0, 9.0, -9.0, 12.0, -12.0, 15.0, -15.0, 18.0, -18.0, 21.0, -21.0, 24.0, -24.0, 30.0, -30.0]
 const SLOPES: Array[float] = [20.0, 27.0, 35.0, 40.0] # gentlest that fits; tall buildings need the steeper ones
 const WIDTH := 6.0
 # Outward directions to try, in order. The portico is on the south (+Z) side of arts and museum.
@@ -25,7 +26,7 @@ static func wedge(ramp_name: String, base: Vector3, up: Vector2, length: float, 
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_quad(tool, a, b, c, d) # the slope
 	_quad(tool, a, d, Vector3(d.x, floor_y, d.z), Vector3(a.x, floor_y, a.z))
-	_quad(tool, b, c, Vector3(c.x, floor_y, c.z), Vector3(b.x, floor_y, b.z))
+	_quad(tool, Vector3(b.x, floor_y, b.z), Vector3(c.x, floor_y, c.z), c, b) # wound the other way: this face looks outward
 	_quad(tool, d, c, Vector3(c.x, floor_y, c.z), Vector3(d.x, floor_y, d.z))
 	tool.generate_normals()
 	return World.make_surface(ramp_name, tool.commit(), Color(1.0, 0.5, 0.1))
@@ -91,7 +92,7 @@ static func plan(entry: Dictionary, outlines: Array, bounds: Array) -> Dictionar
 			for out in SIDES:
 				if front_side and out == Vector2(0, 1):
 					continue
-				for shift in [0.0, 6.0, -6.0, 12.0, -12.0]:
+				for shift in SHIFTS:
 					var found := _try(outline, out, shift, top, slope, outlines, bounds, ramp_name, strict)
 					if not found.is_empty():
 						return found

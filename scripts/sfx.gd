@@ -3,7 +3,7 @@ extends Node
 # Sounds made in code: no audio files. Each kind is a short tone or noise burst.
 
 const RATE := 22050
-const KINDS := ["shot", "hit", "kill", "beep", "round", "win", "defuse", "jump"]
+const KINDS := ["shot", "hit", "kill", "beep", "round", "win", "defuse", "jump", "boom"]
 
 var players: Dictionary = {}
 var muted := false
@@ -18,6 +18,7 @@ static func make(kind: String) -> AudioStreamWAV:
 		"win": [0.5, 600.0, 1200.0, false],
 		"defuse": [0.35, 1200.0, 600.0, false],
 		"jump": [0.08, 300.0, 500.0, false],
+		"boom": [0.9, 140.0, 40.0, true],
 	}
 	var spec: Array = table[kind]
 	var length: float = spec[0]
@@ -49,11 +50,16 @@ func _ready() -> void:
 		add_child(p)
 		players[kind] = p
 
-func play(kind: String) -> void:
+func play(kind: String, volume_db := 0.0) -> void:
 	if muted or not players.has(kind):
 		return
 	var p: AudioStreamPlayer = players[kind]
+	p.volume_db = volume_db
 	p.play()
+
+# Quieter the further away a sound is.
+static func volume_for(distance: float) -> float:
+	return -clampf(distance / 6.0, 0.0, 30.0)
 
 func toggle_mute() -> bool:
 	muted = not muted

@@ -7,10 +7,12 @@ const GRAVITY := 20.0
 const HEIGHT := 1.8
 const JUMP := 5.5 # a small hop, about 0.75 m
 
+signal jumped
 var active := true
 var puppet := false
 var net_pos := Vector3.ZERO
 var net_yaw := 0.0
+var smoother := NetSmoother.new()
 var color := Color(0.85, 0.15, 0.15)
 var display_name := ""
 var view_yaw := 0.0
@@ -61,10 +63,22 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if puppet:
 		tick(delta)
-		global_position = global_position.lerp(net_pos, 0.35)
-		rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
+		if smoother.size() >= 2:
+			var s := smoother.sample(NetSession.now() - NetSmoother.DELAY)
+			global_position = s[0]
+			rotation.y = s[1]
+		else:
+			global_position = global_position.lerp(net_pos, 0.35)
+			rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
 	elif active:
 		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"))
+
+# A position from the network: remembered, and drawn smoothly a moment later.
+func push_net(pos: Vector3, yaw: float) -> void:
+	net_pos = pos
+	net_yaw = yaw
+	if smoother.push(NetSession.now(), pos, yaw):
+		global_position = pos
 
 func can_shoot() -> bool:
 	return slow_left <= 0.0 and stun_left <= 0.0 and not frozen
@@ -105,4 +119,5 @@ func step(input: Vector2, running: bool, delta: float, jump := false) -> void:
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	if jump and is_on_floor() and stun_left <= 0.0:
 		velocity.y = JUMP
+		jumped.emit()
 	move_and_slide()
