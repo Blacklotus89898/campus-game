@@ -165,6 +165,8 @@ func build() -> void:
 	_build_field(points(data.field))
 	for entry in data.buildings:
 		_build_building(entry)
+	for r in Ramps.build_all(data):
+		add_child(r)
 	add_child(Landmarks.gates(Vector2(data.gates[0], data.gates[1])))
 
 func _build_building(entry: Dictionary) -> void:

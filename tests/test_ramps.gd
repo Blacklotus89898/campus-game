@@ -1,0 +1,59 @@
+extends RefCounted
+
+func run(t) -> void:
+	var data := World.load_data()
+	var ramps := Ramps.build_all(data)
+	t.check(ramps.size() == 4, "4 ramps, got %d" % ramps.size())
+	var outlines: Array = []
+	for entry in data.buildings:
+		outlines.append(World.points(entry.pts))
+	for entry in data.buildings:
+		if not Ramps.KINDS.has(entry.kind):
+			continue
+		var p := Ramps.plan(entry, outlines, data.bounds)
+		t.check(not p.is_empty(), str(entry.kind) + " has a ramp")
+		if p.is_empty():
+			continue
+		var rise: float = p.top - p.base.y
+		var slope := rad_to_deg(atan(rise / p.length))
+		t.check(slope <= 30.0 and slope > 5.0, "%s slope %f" % [entry.kind, slope])
+		t.check(Ramps.clear(Ramps.footprint(p.base, p.up, p.length - 0.4, Ramps.WIDTH), outlines, data.bounds), "%s ramp clear of buildings" % entry.kind)
+		var top_end: Vector2 = Vector2(p.base.x, p.base.z) + p.up * p.length
+		var inside := false
+		for o: PackedVector2Array in outlines:
+			if Geometry2D.is_point_in_polygon(top_end + p.up * 1.0, o):
+				inside = true
+		t.check(inside, "%s ramp ends at its roof" % entry.kind)
+
+	# Geometry: a ray down the middle hits the slope at half height.
+	var w := Ramps.wedge("T", Vector3(0, 0, 0), Vector2(1, 0), 20.0, 6.0, 8.0)
+	t.root.add_child(w)
+	await t.frames(2)
+	var q := PhysicsRayQueryParameters3D.create(Vector3(10, 20, 0), Vector3(10, -5, 0))
+	var hit: Dictionary = t.root.world_3d.direct_space_state.intersect_ray(q)
+	t.check(not hit.is_empty() and absf(hit.position.y - 4.0) < 0.2, "wedge is at half height midway")
+	w.free()
+
+	# A car can drive up the Arts ramp onto the roof.
+	var game := Game.new()
+	t.root.add_child(game)
+	await t.frames(2)
+	var arts := {}
+	for entry in data.buildings:
+		if entry.kind == "arts":
+			arts = Ramps.plan(entry, outlines, data.bounds)
+	var car := game.car
+	car.set_physics_process(false)
+	car.position = arts.base - Vector3(arts.up.x, 0, arts.up.y) * 6.0 + Vector3(0, 0.3, 0)
+	car.rotation.y = atan2(-arts.up.x, -arts.up.y)
+	car.speed = 0.0
+	car.travel = Vector3.ZERO
+	car.velocity = Vector3.ZERO
+	var max_y := 0.0
+	for i in 450:
+		await t.physics_frame
+		car.step(1.0, 0.0, false, 1.0 / 60)
+		max_y = maxf(max_y, car.position.y)
+	t.check(max_y > arts.top - 1.5, "car reaches the roof, max y=%f top=%f" % [max_y, arts.top])
+	var start := game.world.get_node_or_null("RampStart")
+	t.check(start != null and start.global_position.distance_to(Game.SPAWN) < 40.0, "stunt ramp near the spawn")
