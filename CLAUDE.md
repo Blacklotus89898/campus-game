@@ -10,3 +10,5 @@ GD="C:/Users/songy/AppData/Local/Microsoft/WinGet/Packages/GodotEngine.GodotEngi
 - Test: `"$GD" --headless --path . --script res://tests/run_tests.gd`
 
 Tests drive controllers through `step()`; turn off the node's own physics processing first.
+
+Map: `python -I tools/osm_to_campus.py data/osm_raw.json data/campus.json`. Do not copy OSM names into the game (many contain the real university name). Terrain is `World.height`.

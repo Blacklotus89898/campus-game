@@ -12,10 +12,10 @@ var camera := FollowCamera.new()
 func _ready() -> void:
 	add_child(world)
 	world.build()
-	player.position = Vector3(0, 0.1, 33)
+	player.position = Vector3(0, 0.1, 29)
 	add_child(player)
-	car.position = Vector3(6, 0.1, 40)
-	car.rotation.y = PI / 2
+	car.position = Vector3(6, 0.1, 19)
+	car.rotation.y = -PI / 2
 	add_child(car)
 	camera.target = player
 	add_child(camera)
@@ -42,6 +42,10 @@ func _add_light_and_hud() -> void:
 	label.text = "WASD move / drive    Shift run    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
+	var credit := Label.new()
+	credit.text = "Map data (c) OpenStreetMap contributors"
+	credit.position = Vector2(12, 30)
+	hud.add_child(credit)
 	add_child(hud)
 
 func _physics_process(_delta: float) -> void:
