@@ -16,6 +16,9 @@ var local_name := "Player"
 var names: Dictionary = {} # id -> name
 var ready_peers: Array[int] = []
 var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
+var address := ""
+var connect_timeout := 10.0
+var _connecting_for := 0.0
 var _frame := 0
 
 func _ready() -> void:
@@ -39,13 +42,15 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	names = {1: local_name}
 	return OK
 
-func join(player_name: String, address: String, port := DEFAULT_PORT) -> Error:
+func join(player_name: String, address_text: String, port := DEFAULT_PORT) -> Error:
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(address, port)
+	var err := peer.create_client(address_text, port)
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
 	local_name = clean(player_name)
+	address = address_text
+	_connecting_for = 0.0
 	return OK
 
 func leave() -> void:
@@ -69,7 +74,28 @@ static func clean(player_name: String) -> String:
 
 # --- sending state -----------------------------------------------------------
 
-func _physics_process(_delta: float) -> void:
+# What to show the player about the connection.
+func status() -> String:
+	var peer := multiplayer.multiplayer_peer
+	if not peer is ENetMultiplayerPeer:
+		return "Solo (not connected to anyone)"
+	if peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
+		return "Connecting to %s ... (wrong address or blocked port if this stays)" % address
+	if multiplayer.is_server():
+		return "Hosting: %d player(s)" % names.size()
+	if names.is_empty():
+		return "Connected, joining ..."
+	return "Connected to host: %d player(s)" % names.size()
+
+func _physics_process(delta: float) -> void:
+	var peer := multiplayer.multiplayer_peer
+	if peer is ENetMultiplayerPeer and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
+		_connecting_for += delta
+		if _connecting_for >= connect_timeout:
+			var target := address
+			leave()
+			connection_lost.emit("Could not connect to %s. Check the address, the host's firewall and port %d." % [target, DEFAULT_PORT])
+		return
 	if not is_online():
 		return
 	_frame += 1

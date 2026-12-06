@@ -68,3 +68,14 @@ func run(t) -> void:
 	t.check(not messages.is_empty() and messages[0].contains("Host"), "client is told the host left")
 	t.check(b.remotes.is_empty() and b.multiplayer.multiplayer_peer is OfflineMultiplayerPeer, "client reset")
 	h.close_all()
+
+	# A host that is not there: say so, do not sit in an empty world.
+	var lost := h.join("Lonely", 17799)
+	lost.net.connect_timeout = 1.0
+	var reasons: Array[String] = []
+	lost.net.connection_lost.connect(func(reason: String): reasons.append(reason))
+	t.check(lost.net.status().begins_with("Connecting"), "shows that it is connecting")
+	await h.wait_until(func(): return not reasons.is_empty(), 300)
+	t.check(not reasons.is_empty() and reasons[0].contains("Could not connect"), "timeout reported")
+	t.check(lost.net.status().begins_with("Solo"), "back to solo after failing")
+	h.close_all()

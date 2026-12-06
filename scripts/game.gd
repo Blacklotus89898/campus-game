@@ -74,7 +74,8 @@ func _add_light_and_hud() -> void:
 func _physics_process(_delta: float) -> void:
 	player.view_yaw = camera.yaw
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
-	roster.text = ", ".join(net.names.values()) if net.is_online() else ""
+	roster.text = net.status() + ("
+" + ", ".join(net.names.values()) if not net.names.is_empty() else "")
 	if Input.is_action_just_pressed("interact"):
 		interact()
 

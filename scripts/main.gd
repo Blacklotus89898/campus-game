@@ -20,8 +20,7 @@ func _ready() -> void:
 	name_edit.placeholder_text = "Your name"
 	box.add_child(name_edit)
 	box.add_child(_button("Host a game (port %d)" % NetSession.DEFAULT_PORT, func(): start_host(name_edit.text)))
-	address_edit.text = "127.0.0.1"
-	address_edit.placeholder_text = "Host address"
+	address_edit.placeholder_text = "Host address, e.g. 192.168.1.100"
 	box.add_child(address_edit)
 	box.add_child(_button("Join", func(): start_join(name_edit.text, address_edit.text)))
 	box.add_child(_button("Play solo", start_solo))
@@ -61,6 +60,9 @@ func start_host(player_name: String, port := NetSession.DEFAULT_PORT) -> void:
 		leave("Could not host on port %d (in use?)" % port)
 
 func start_join(player_name: String, address: String, port := NetSession.DEFAULT_PORT) -> void:
+	if address.strip_edges() == "":
+		message.text = "Type the host's address first."
+		return
 	_begin()
 	var err := game.net.join(player_name, address.strip_edges(), port)
 	if err != OK:
