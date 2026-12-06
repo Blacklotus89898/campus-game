@@ -10,6 +10,8 @@ var message := Label.new()
 var name_edit := LineEdit.new()
 var address_edit := LineEdit.new()
 var port_edit := LineEdit.new()
+var color_index := 0
+var color_buttons: Array[Button] = []
 
 func _ready() -> void:
 	var box := VBoxContainer.new()
@@ -22,6 +24,17 @@ func _ready() -> void:
 	name_edit.text = "Player"
 	name_edit.placeholder_text = "Your name"
 	box.add_child(name_edit)
+	var swatches := HBoxContainer.new()
+	for i in Palette.COLORS.size():
+		var swatch := Button.new()
+		swatch.custom_minimum_size = Vector2(36, 28)
+		swatch.tooltip_text = Palette.NAMES[i]
+		swatch.modulate = Palette.COLORS[i]
+		swatch.pressed.connect(pick_color.bind(i))
+		swatches.add_child(swatch)
+		color_buttons.append(swatch)
+	box.add_child(swatches)
+	pick_color(0)
 	port_edit.text = str(NetSession.DEFAULT_PORT)
 	port_edit.placeholder_text = "Port (UDP)"
 	box.add_child(port_edit)
@@ -46,7 +59,12 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_run_command_line(OS.get_cmdline_user_args())
 
-# Options after "--": --host[=port]  --join=address[:port]  --name=X  --report=seconds
+func pick_color(i: int) -> void:
+	color_index = Palette.clamp_index(i)
+	for b in color_buttons.size():
+		color_buttons[b].text = "x" if b == color_index else ""
+
+# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --report=seconds
 # --report prints the connection status after that many seconds and quits (for testing).
 func _run_command_line(args: PackedStringArray) -> void:
 	var options := {}
@@ -54,6 +72,8 @@ func _run_command_line(args: PackedStringArray) -> void:
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		options[kv[0]] = kv[1] if kv.size() > 1 else ""
 	var who: String = options.get("name", "Tester")
+	if options.has("color"):
+		pick_color(int(options.color))
 	if options.has("host"):
 		start_host(who, parse_port(options.host))
 	elif options.has("join"):
@@ -116,6 +136,7 @@ func _begin() -> void:
 	message.text = ""
 	game = Game.new()
 	game.name = "Game" # RPC paths must match on every machine
+	game.local_color = color_index
 	add_child(game)
 	game.net.connection_lost.connect(func(reason: String): leave(reason))
 	menu.visible = false
