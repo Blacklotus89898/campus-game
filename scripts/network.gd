@@ -18,6 +18,7 @@ var colors: Dictionary = {} # id -> palette index
 var scores: Dictionary = {} # id -> points
 var hoppers: Dictionary = {} # host: id -> Paint.Hopper
 var gate := Paint.ScoreGate.new() # host
+var nudge_gate := Paint.ScoreGate.new() # host
 var ready_peers: Array[int] = []
 var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
 var address := ""
@@ -72,6 +73,8 @@ func leave() -> void:
 	scores.clear()
 	hoppers.clear()
 	gate = Paint.ScoreGate.new()
+	nudge_gate = Paint.ScoreGate.new()
+	nudge_gate.gap = Paint.NUDGE_GAP
 	ready_peers.clear()
 	states.clear()
 	for c in game.cars:
@@ -120,6 +123,8 @@ func _physics_process(delta: float) -> void:
 	_frame += 1
 	if _frame % STATE_EVERY != 0:
 		return
+	if multiplayer.is_server():
+		host_check_rams()
 	var s := game.local_state()
 	if multiplayer.is_server():
 		states[1] = [1] + s
@@ -288,6 +293,43 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 			game.on_local_hit(color)
 	else:
 		game.add_splat(to, normal, color)
+
+# Host: cars driven fast enough hit walkers. Called every physics frame.
+func host_check_rams(at := now()) -> void:
+	for car in game.cars:
+		var speed := absf(car.speed)
+		if car.driver == 0 or speed < Paint.NUDGE_MIN:
+			continue
+		for id in game.on_foot_ids(self):
+			if id == car.driver:
+				continue
+			var where: Vector3 = game.player.global_position if id == 1 else states[id][1]
+			if not Paint.car_hits(car.global_position, car.rotation.y, where):
+				continue
+			var hard := speed >= Paint.RAM_SPEED
+			if not (gate if hard else nudge_gate).try_score(id, at):
+				continue
+			var forward := Vector3(-sin(car.rotation.y), 0.0, -cos(car.rotation.y)) * signf(car.speed)
+			var away := Vector3(where.x - car.global_position.x, 0.0, where.z - car.global_position.z).normalized()
+			var impulse := (forward + away).normalized() * (Paint.RAM_KNOCK if hard else Paint.NUDGE_KNOCK)
+			if hard:
+				scores[car.driver] = scores.get(car.driver, 0) + 1
+			for peer in ready_peers:
+				_rpc_ram.rpc_id(peer, car.driver, id, impulse, hard, scores.get(car.driver, 0))
+			apply_ram(car.driver, id, impulse, hard, scores.get(car.driver, 0))
+
+@rpc("authority", "reliable")
+func _rpc_ram(driver: int, victim: int, impulse: Vector3, hard: bool, score: int) -> void:
+	apply_ram(driver, victim, impulse, hard, score)
+
+func apply_ram(driver: int, victim: int, impulse: Vector3, hard: bool, score: int) -> void:
+	scores[driver] = score
+	var color := color_of(driver)
+	var target := game.player_of(victim)
+	if target != null:
+		target.rammed(color, impulse, hard)
+	if victim == multiplayer.get_unique_id() and hard:
+		game.on_local_hit(color)
 
 func color_of(id: int) -> Color:
 	if id == multiplayer.get_unique_id():

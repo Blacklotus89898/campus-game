@@ -23,6 +23,7 @@ var hopper := Paint.Hopper.new() # local copy, for the HUD and quick refusal
 var splats: Array[MeshInstance3D] = []
 var flash := ColorRect.new()
 var crosshair := Label.new()
+var scoreboard := Label.new()
 var hopper_label := Label.new()
 var remotes: Dictionary = {} # peer id -> Player
 
@@ -66,7 +67,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click paint    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click paint    Tab scores    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -86,6 +87,10 @@ func _add_light_and_hud() -> void:
 	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	flash.color = Color(0, 0, 0, 0)
 	hud.add_child(flash)
+	scoreboard.add_theme_font_size_override("font_size", 28)
+	scoreboard.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	scoreboard.visible = false
+	hud.add_child(scoreboard)
 	crosshair.text = "+"
 	crosshair.add_theme_font_size_override("font_size", 30)
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -95,6 +100,26 @@ func _add_light_and_hud() -> void:
 	roster.position = Vector2(12, 52)
 	hud.add_child(roster)
 	add_child(hud)
+
+# Everyone, best first: "1. Name  3".
+func scoreboard_text() -> String:
+	var ids: Array = net.names.keys()
+	if ids.is_empty():
+		ids = [multiplayer.get_unique_id()]
+	ids.sort_custom(func(a, b): return net.scores.get(a, 0) > net.scores.get(b, 0) or (net.scores.get(a, 0) == net.scores.get(b, 0) and a < b))
+	var lines := []
+	for i in ids.size():
+		lines.append("%d. %s  %d" % [i + 1, net.names.get(ids[i], "You"), net.scores.get(ids[i], 0)])
+	return "\n".join(lines)
+
+func on_foot_ids(session: NetSession) -> Array:
+	var out := []
+	if local_car == null:
+		out.append(1)
+	for id in session.ready_peers:
+		if session.states.has(id) and session.states[id][3] == -1:
+			out.append(id)
+	return out
 
 func _roster_lines() -> Array:
 	var lines := []
@@ -166,6 +191,9 @@ func _physics_process(delta: float) -> void:
 	player.view_yaw = camera.yaw
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
 	roster.text = net.status() + ("\n" + "\n".join(_roster_lines()) if not net.names.is_empty() else "")
+	scoreboard.visible = Input.is_action_pressed("scores")
+	if scoreboard.visible:
+		scoreboard.text = "SCOREBOARD\n" + scoreboard_text()
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
 	hopper_label.text = "Paint: " + "o".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:

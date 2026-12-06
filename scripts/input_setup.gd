@@ -2,7 +2,7 @@ extends Node
 
 const KEYS := {
 	"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D,
-	"run": KEY_SHIFT, "interact": KEY_E, "brake": KEY_SPACE,
+	"run": KEY_SHIFT, "interact": KEY_E, "brake": KEY_SPACE, "scores": KEY_TAB,
 }
 
 func _enter_tree() -> void:

@@ -11,6 +11,17 @@ const SCORE_GAP := 3.0
 const RANGE := 80.0
 const MAX_ORIGIN_DISTANCE := 15.0
 const MAX_SPLATS := 200
+const RAM_SPEED := 6.0 # m/s; at or above this a car hit scores
+const NUDGE_MIN := 1.0 # m/s; below this a car does nothing
+const RAM_STUN := 2.0
+const RAM_KNOCK := 7.0 # m/s at the start, fades fast: about 4 m
+const NUDGE_KNOCK := 2.5
+const NUDGE_GAP := 0.5
+
+# Is a walker at `point` touching a car at `car_pos` facing `yaw`? The car is a 2 x 4 m box, the walker a 0.4 m circle.
+static func car_hits(car_pos: Vector3, yaw: float, point: Vector3) -> bool:
+	var local := (point - car_pos).rotated(Vector3.UP, -yaw)
+	return absf(local.x) <= 1.0 + 0.4 and absf(local.z) <= 2.0 + 0.4 and absf(local.y) < 1.5
 
 class Hopper extends RefCounted:
 	var _shots := float(Paint.HOPPER_SIZE)
@@ -29,10 +40,11 @@ class Hopper extends RefCounted:
 		return true
 
 class ScoreGate extends RefCounted:
+	var gap := Paint.SCORE_GAP
 	var _last: Dictionary = {} # victim id -> time of the last point
 
 	func try_score(victim: int, now: float) -> bool:
-		if _last.has(victim) and now - _last[victim] < Paint.SCORE_GAP:
+		if _last.has(victim) and now - _last[victim] < gap:
 			return false
 		_last[victim] = now
 		return true

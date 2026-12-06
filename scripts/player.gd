@@ -15,6 +15,8 @@ var display_name := ""
 var view_yaw := 0.0
 var collider := CollisionShape3D.new()
 var slow_left := 0.0
+var stun_left := 0.0
+var knock := Vector3.ZERO # extra planar velocity from a car hit, fades
 var own_color := Color(0.85, 0.15, 0.15)
 var body_material := StandardMaterial3D.new()
 
@@ -63,7 +65,7 @@ func _physics_process(delta: float) -> void:
 		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta)
 
 func can_shoot() -> bool:
-	return slow_left <= 0.0
+	return slow_left <= 0.0 and stun_left <= 0.0
 
 func speed_factor() -> float:
 	return 1.0 if slow_left <= 0.0 else Paint.SLOW_FACTOR
@@ -73,18 +75,27 @@ func hit_by(shooter_color: Color) -> void:
 	slow_left = Paint.SLOW_TIME
 	body_material.albedo_color = shooter_color
 
+# Hit by a car: knocked along `impulse`; a hard hit also stuns.
+func rammed(driver_color: Color, impulse: Vector3, hard: bool) -> void:
+	knock = Vector3(impulse.x, 0.0, impulse.z)
+	if hard:
+		stun_left = Paint.RAM_STUN
+		body_material.albedo_color = driver_color
+
 func tick(delta: float) -> void:
-	if slow_left > 0.0:
-		slow_left = maxf(slow_left - delta, 0.0)
-		if slow_left == 0.0:
-			body_material.albedo_color = own_color
+	var was_hit := slow_left > 0.0 or stun_left > 0.0
+	slow_left = maxf(slow_left - delta, 0.0)
+	stun_left = maxf(stun_left - delta, 0.0)
+	knock = knock.move_toward(Vector3.ZERO, 6.0 * delta)
+	if was_hit and slow_left == 0.0 and stun_left == 0.0:
+		body_material.albedo_color = own_color
 
 func step(input: Vector2, running: bool, delta: float) -> void:
 	tick(delta)
-	var planar := planar_velocity(input, running, view_yaw) * speed_factor()
+	var planar := planar_velocity(Vector2.ZERO if stun_left > 0.0 else input, running, view_yaw) * speed_factor()
 	if planar.length() > 0.1:
 		rotation.y = lerp_angle(rotation.y, atan2(-planar.x, -planar.z), 0.3)
-	velocity.x = planar.x
-	velocity.z = planar.z
+	velocity.x = planar.x + knock.x
+	velocity.z = planar.z + knock.z
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	move_and_slide()
