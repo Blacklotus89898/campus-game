@@ -14,6 +14,8 @@ var color := Color(0.85, 0.15, 0.15)
 var display_name := ""
 var view_yaw := 0.0
 var collider := CollisionShape3D.new()
+var slow_left := 0.0
+var own_color := Color(0.85, 0.15, 0.15)
 var body_material := StandardMaterial3D.new()
 
 static func planar_velocity(input: Vector2, running: bool, yaw := 0.0) -> Vector3:
@@ -32,6 +34,7 @@ func _ready() -> void:
 	var mesh := CapsuleMesh.new()
 	mesh.radius = 0.4
 	mesh.height = HEIGHT
+	own_color = color
 	body_material.albedo_color = color
 	mesh.material = body_material
 	var body := MeshInstance3D.new()
@@ -58,8 +61,26 @@ func _physics_process(delta: float) -> void:
 	elif active:
 		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta)
 
+func can_shoot() -> bool:
+	return slow_left <= 0.0
+
+func speed_factor() -> float:
+	return 1.0 if slow_left <= 0.0 else Paint.SLOW_FACTOR
+
+# Hit by a paint marker of this colour.
+func hit_by(shooter_color: Color) -> void:
+	slow_left = Paint.SLOW_TIME
+	body_material.albedo_color = shooter_color
+
+func tick(delta: float) -> void:
+	if slow_left > 0.0:
+		slow_left = maxf(slow_left - delta, 0.0)
+		if slow_left == 0.0:
+			body_material.albedo_color = own_color
+
 func step(input: Vector2, running: bool, delta: float) -> void:
-	var planar := planar_velocity(input, running, view_yaw)
+	tick(delta)
+	var planar := planar_velocity(input, running, view_yaw) * speed_factor()
 	if planar.length() > 0.1:
 		rotation.y = lerp_angle(rotation.y, atan2(-planar.x, -planar.z), 0.3)
 	velocity.x = planar.x

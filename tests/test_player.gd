@@ -21,3 +21,19 @@ func run(t) -> void:
 		await t.physics_frame
 		p.step(Vector2(0, -1), true, 1.0 / 60)
 	t.check(p.position.z > -4.5 and p.position.z < -3.0, "wall stops player, z=%f" % p.position.z)
+
+	# Hit by paint: slowed and cannot shoot for SLOW_TIME, then back to normal.
+	var q := Player.new()
+	q.active = false
+	t.root.add_child(q)
+	await t.frames(1)
+	var own := q.body_material.albedo_color
+	t.check(q.can_shoot(), "can shoot at first")
+	q.hit_by(Color.GREEN)
+	t.check(not q.can_shoot() and q.body_material.albedo_color == Color.GREEN, "hit: no shooting, tinted")
+	t.check(is_equal_approx(q.speed_factor(), Paint.SLOW_FACTOR), "hit: slowed")
+	q.tick(Paint.SLOW_TIME + 0.1)
+	t.check(q.can_shoot() and q.speed_factor() == 1.0 and q.body_material.albedo_color == own, "hit wears off")
+	q.hit_by(Color.GREEN)
+	q.step(Vector2(0, -1), false, 1.0 / 60)
+	t.check(absf(q.velocity.length_squared() - pow(Player.WALK * Paint.SLOW_FACTOR, 2)) < 0.01, "slowed walking speed")
