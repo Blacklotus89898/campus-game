@@ -45,7 +45,7 @@ func run(t) -> void:
 	var money_before: int = s.money[1]
 	t.check(host.net.host_fire(1, Vector3(0, 1.3, 29), Vector3(1, 0, 0), NetSession.now() + 300.0), "scatter fires")
 	var lost: int = Strike.HP - s.hp[a_id]
-	t.check(lost >= 36 and lost % 18 == 0, "several pellets hit at 6 m (lost %d)" % lost)
+	t.check(lost >= 36 and (lost % 18 == 0 or lost == Strike.HP), "several pellets hit at 6 m (head pellets count double) (lost %d)" % lost)
 	host.net.hoppers.clear()
 	for i in 4:
 		host.net.hoppers.clear()

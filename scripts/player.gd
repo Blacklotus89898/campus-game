@@ -15,6 +15,9 @@ const AIR_ACCEL := 22.0 # m/s² of steering in the air (on the ground it is inst
 const MANTLE_MAX := 2.0 # crates, hedges, low walls: yes. Strike walls (2.5 m) and buildings: no
 const MANTLE_MIN := 0.45
 const MANTLE_TIME := 0.32
+const CROUCH_HEIGHT := 1.1
+const CROUCH_SPEED := 0.55 # times walking speed
+const HEAD_LINE := 0.78 # the top 22 % of the body counts as the head
 
 signal jumped
 var active := true
@@ -27,6 +30,9 @@ var color := Color(0.85, 0.15, 0.15)
 var display_name := ""
 var view_yaw := 0.0
 var collider := CollisionShape3D.new()
+var crouching := false
+var body_mesh := MeshInstance3D.new()
+var height := HEIGHT # current body height (crouching shrinks it)
 var slow_left := 0.0
 var frozen := false # warm-up: no moving or shooting
 var stun_left := 0.0
@@ -60,12 +66,12 @@ func _ready() -> void:
 	own_color = color
 	body_material.albedo_color = color
 	mesh.material = body_material
-	var body := MeshInstance3D.new()
-	body.mesh = mesh
-	body.position.y = HEIGHT / 2
-	add_child(body)
+	body_mesh.mesh = mesh
+	body_mesh.position.y = HEIGHT / 2
+	add_child(body_mesh)
 	var visor := World.make_mesh(Vector3(0.5, 0.2, 0.3), Color(0.1, 0.1, 0.12))
 	visor.position = Vector3(0, HEIGHT * 0.8, -0.4)
+	visor.name = "Visor"
 	add_child(visor)
 	if display_name != "":
 		var tag := Label3D.new()
@@ -95,7 +101,7 @@ func _physics_process(delta: float) -> void:
 		if Chat.typing:
 			step(Vector2.ZERO, false, delta)
 		else:
-			step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"), Input.is_action_pressed("jump"))
+			step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"), Input.is_action_pressed("jump"), Input.is_action_pressed("crouch"))
 
 # A position from the network: remembered, and drawn smoothly a moment later.
 func push_net(pos: Vector3, yaw: float) -> void:
@@ -104,13 +110,40 @@ func push_net(pos: Vector3, yaw: float) -> void:
 	if smoother.push(NetSession.now(), pos, yaw):
 		_snap = true
 
+# Height above the feet where the head starts.
+func head_line() -> float:
+	return height * HEAD_LINE
+
+# Crouch (or stand up: only if there is room above).
+func set_crouch(on: bool) -> void:
+	if on == crouching:
+		return
+	if not on and not _room_to_stand():
+		return
+	crouching = on
+	height = CROUCH_HEIGHT if on else HEIGHT
+	(collider.shape as CapsuleShape3D).height = height
+	collider.position.y = height / 2
+	body_mesh.position.y = height / 2
+	body_mesh.scale.y = height / HEIGHT
+	var visor := get_node_or_null("Visor") as Node3D
+	if visor != null:
+		visor.position.y = height * 0.8
+
+func _room_to_stand() -> bool:
+	if not is_inside_tree():
+		return true
+	var query := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * (CROUCH_HEIGHT - 0.1), global_position + Vector3.UP * (HEIGHT + 0.05))
+	query.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
 func can_shoot() -> bool:
 	return slow_left <= 0.0 and stun_left <= 0.0 and not frozen
 
 var aiming := false # moves slower while aiming
 
 func speed_factor() -> float:
-	return (1.0 if slow_left <= 0.0 else Paint.SLOW_FACTOR) * (AIM_SPEED if aiming else 1.0)
+	return (1.0 if slow_left <= 0.0 else Paint.SLOW_FACTOR) * (AIM_SPEED if aiming else 1.0) * (CROUCH_SPEED if crouching else 1.0)
 
 const AIM_SPEED := 0.6
 
@@ -135,13 +168,18 @@ func tick(delta: float) -> void:
 		body_material.albedo_color = own_color
 
 # jump: pressed this step. jump_held: still held (let go early for a short hop).
-func step(input: Vector2, running: bool, delta: float, jump := false, jump_held := true) -> void:
+func step(input: Vector2, running: bool, delta: float, jump := false, jump_held := true, crouch := false) -> void:
 	tick(delta)
+	if not puppet:
+		set_crouch(crouch)
 	if mantle_left > 0.0:
 		_mantle_step(delta)
 		return
 	if frozen:
 		input = Vector2.ZERO
+		jump = false
+	if crouching:
+		running = false
 		jump = false
 	var planar := planar_velocity(Vector2.ZERO if stun_left > 0.0 else input, running, view_yaw) * speed_factor()
 	if planar.length() > 0.1:

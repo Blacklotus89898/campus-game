@@ -19,12 +19,13 @@ const TABLE: Array[Dictionary] = [
 ]
 
 # The cone a shot is bent in: moving adds, aiming tightens (snipers are only accurate scoped).
-static func spread_of(id: int, moving: bool, aiming: bool) -> float:
+static func spread_of(id: int, moving: bool, aiming: bool, crouching := false) -> float:
 	var d := get_def(id)
 	var move: float = d.move_spread if moving else 0.0
+	var cone: float = d.spread + move
 	if aiming:
-		return float(d.get("aim_spread", d.spread * Paint.AIM_SPREAD)) + move * Paint.AIM_SPREAD
-	return d.spread + move
+		cone = float(d.get("aim_spread", d.spread * Paint.AIM_SPREAD)) + move * Paint.AIM_SPREAD
+	return cone * (Paint.CROUCH_SPREAD if crouching else 1.0)
 
 static func aim_zoom(id: int) -> float:
 	return float(get_def(id).get("zoom", 18.0))

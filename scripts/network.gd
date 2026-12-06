@@ -590,11 +590,11 @@ func apply_round(phase: int, left: float, number: int, all_scores: Dictionary, f
 	game.on_round(fresh)
 
 @rpc("authority", "reliable")
-func _rpc_kill(killer: int, victim: int) -> void:
-	apply_kill(killer, victim)
+func _rpc_kill(killer: int, victim: int, head := false) -> void:
+	apply_kill(killer, victim, head)
 
-func apply_kill(killer: int, victim: int) -> void:
-	game.add_feed("%s > %s" % [names.get(killer, "?"), names.get(victim, "?")], killer == multiplayer.get_unique_id())
+func apply_kill(killer: int, victim: int, head := false) -> void:
+	game.add_feed("%s %s %s" % [names.get(killer, "?"), "[head]>" if head else ">", names.get(victim, "?")], killer == multiplayer.get_unique_id())
 
 # --- strike mode ---------------------------------------------------------------
 
@@ -1039,8 +1039,9 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 		hoppers[sender] = Paint.Hopper.new(weapon_id)
 	if not hoppers[sender].try_fire(at):
 		return false
+	var ducking: bool = shooter.crouching if sender == 1 else (states.has(sender) and states[sender][3] == -1 and states[sender][4] > 0.5)
 	var moving := pos_at(sender, at, where).distance_to(pos_at(sender, at - 0.25, where)) > 1.0
-	var spread := Weapon.spread_of(weapon_id, moving, aiming)
+	var spread := Weapon.spread_of(weapon_id, moving, aiming, ducking)
 	var eye := where + Vector3.UP * 1.4
 	# Lag compensation: put the other players where the shooter saw them, shoot every pellet, put them back.
 	var moved := {}
@@ -1053,6 +1054,7 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 	var space := game.get_world_3d().direct_space_state
 	var shots: Array = [] # per pellet: [to, normal, victim]
 	var pellet_hits := {} # victim id -> pellets that hit
+	var head_hits := {} # victim id -> pellets that hit the head
 	for i in int(def.pellets):
 		var pellet_dir := Weapon.bend(dir, spread, rng)
 		var query := PhysicsRayQueryParameters3D.create(from, from + pellet_dir * Paint.RANGE)
@@ -1068,28 +1070,34 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 		var to: Vector3 = hit.position if not hit.is_empty() else query.to
 		var normal: Vector3 = hit.normal if not hit.is_empty() else Vector3.UP
 		var victim := 0
+		var head := false
 		if not hit.is_empty() and hit.collider is Player:
 			victim = game.id_of(hit.collider)
+			head = hit.position.y - hit.collider.global_position.y >= hit.collider.head_line()
 		elif strike_mode and not hit.is_empty() and hit.collider is Car:
 			victim = hit.collider.driver # a driver is exposed: bullets hit the car and hurt whoever is in it
 		if victim != 0:
 			pellet_hits[victim] = pellet_hits.get(victim, 0) + 1
-		shots.append([to, normal, victim])
+			if head:
+				head_hits[victim] = head_hits.get(victim, 0) + 1
+		shots.append([to, normal, victim, head])
 	for id in moved:
 		game.player_of(id).global_position = moved[id]
 	var scored_victims := {}
 	for victim in pellet_hits:
 		if strike_mode:
 			var before: int = strike.hp.get(victim, 0)
-			var eliminated := strike.damage(sender, victim, int(def.damage) * int(pellet_hits[victim]))
+			var heads: int = head_hits.get(victim, 0)
+			var dealt := int(def.damage) * (int(pellet_hits[victim]) + int(heads * (Paint.HEAD_MULT - 1.0)))
+			var eliminated := strike.damage(sender, victim, dealt)
 			if strike.hp.get(victim, 0) < before:
 				scored_victims[victim] = true
 			if eliminated:
 				scores[sender] = scores.get(sender, 0) + 1
 				strike.add_money(sender, Strike.KILL_BONUS)
 				for id in ready_peers:
-					_rpc_kill.rpc_id(id, sender, victim)
-				apply_kill(sender, victim)
+					_rpc_kill.rpc_id(id, sender, victim, heads > 0)
+				apply_kill(sender, victim, heads > 0)
 				host_eject_dead()
 		elif party.mode == Party.TAG:
 			if party.try_tag(sender, victim):
@@ -1101,20 +1109,21 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 				scores[sender] = scores.get(sender, 0) + 1
 	for shot in shots:
 		var shown: int = shot[2] if scored_victims.has(shot[2]) else 0
+		var head: bool = shot[3] and shown != 0
 		for id in ready_peers:
-			_rpc_shot.rpc_id(id, sender, shot[0], shot[1], shown, scores.get(sender, 0))
-		apply_shot(sender, shot[0], shot[1], shown, scores.get(sender, 0))
+			_rpc_shot.rpc_id(id, sender, shot[0], shot[1], shown, scores.get(sender, 0), head)
+		apply_shot(sender, shot[0], shot[1], shown, scores.get(sender, 0), head)
 	if strike_mode and not scored_victims.is_empty():
 		broadcast_strike(false)
 	return true
 
 @rpc("authority", "reliable")
-func _rpc_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int) -> void:
-	apply_shot(shooter, to, normal, victim, score)
+func _rpc_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int, head := false) -> void:
+	apply_shot(shooter, to, normal, victim, score, head)
 
-func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int) -> void:
+func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int, head := false) -> void:
 	scores[shooter] = score
-	game.on_shot_heard(shooter, victim)
+	game.on_shot_heard(shooter, victim, head)
 	game.show_shot(shooter, to, Paint.TRACER_COLOR)
 	if victim != 0:
 		game.add_puff(to, Paint.HIT_COLOR)

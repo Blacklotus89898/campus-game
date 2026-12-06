@@ -27,6 +27,7 @@ var scoreboard := Label.new()
 var round_label := Label.new()
 var sfx := Sfx.new()
 var marker := Label.new()
+var scope := ScopeOverlay.new()
 var marker_left := 0.0
 var feed := Label.new()
 # First-game tips: one at a time at the bottom of the screen, then never again (Settings.tips_done).
@@ -193,6 +194,10 @@ func _add_light_and_hud() -> void:
 	add_child(sfx)
 	player.jumped.connect(func(): sfx.play("jump"))
 	player.mantled.connect(func(): sfx.play("step"))
+	scope.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(scope)
+	hud.move_child(scope, 0)
 	marker.text = "x"
 	marker.add_theme_font_size_override("font_size", 40)
 	marker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -1024,7 +1029,7 @@ func add_splat(pos: Vector3, normal: Vector3, color: Color) -> void:
 		splats.pop_front().queue_free()
 
 # Sounds and the hit marker for a shot every peer heard. Local only.
-func on_shot_heard(shooter: int, victim: int) -> void:
+func on_shot_heard(shooter: int, victim: int, head := false) -> void:
 	var me := multiplayer.get_unique_id()
 	var from_player := player_of(shooter)
 	var far := 0.0 if from_player == null or shooter == me else player.global_position.distance_to(from_player.global_position)
@@ -1033,10 +1038,11 @@ func on_shot_heard(shooter: int, victim: int) -> void:
 	if shooter == me:
 		sfx.play("shot")
 		if victim != 0:
-			sfx.play("hit")
+			sfx.play("head" if head else "hit")
 			marker.visible = true
-			marker.modulate = Color.WHITE
-			marker_left = 0.2
+			marker.modulate = Color(1, 0.8, 0.1) if head else Color.WHITE
+			marker_left = 0.3 if head else 0.2
+			marker.text = "X" if head else "x"
 	elif victim == me:
 		sfx.play("hit")
 
@@ -1185,6 +1191,8 @@ func _physics_process(delta: float) -> void:
 	var aim_now := not Chat.typing and not pause_open and local_car == null and player.active and Input.is_action_pressed("aim")
 	camera.aiming = aim_now
 	player.aiming = aim_now
+	scope.shown = aim_now and _my_weapon() == Weapon.SNIPER and camera.aim > 0.8
+	crosshair.visible = not scope.shown
 	crosshair.text = "·" if aim_now else "+"
 	_tick_sounds(delta)
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
@@ -1309,7 +1317,7 @@ func _is_free(spot: Vector3) -> bool:
 func local_state() -> Array:
 	if local_car != null:
 		return [local_car.global_position, local_car.rotation.y, cars.find(local_car), local_car.speed]
-	return [player.global_position, player.rotation.y, -1, 0.0]
+	return [player.global_position, player.rotation.y, -1, 1.0 if player.crouching else 0.0] # on foot, "speed" says whether we crouch
 
 func add_remote(id: int, display_name: String, color_index := -1) -> void:
 	if id == multiplayer.get_unique_id() or remotes.has(id):
@@ -1345,4 +1353,5 @@ func apply_state(id: int, pos: Vector3, yaw: float, car_idx: int, speed: float) 
 		var alive := not net.strike_mode or net.strike.is_alive(id)
 		r.visible = alive
 		r.collider.set_deferred("disabled", not alive)
+		r.set_crouch(speed > 0.5)
 		r.push_net(pos, yaw)

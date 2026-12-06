@@ -2,7 +2,7 @@ extends Node
 
 const KEYS := {
 	"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D,
-	"run": KEY_SHIFT, "interact": KEY_E, "brake": KEY_SPACE, "scores": KEY_TAB, "jump": KEY_SPACE, "wall": KEY_Q, "use": KEY_F, "team": KEY_T, "mute": KEY_M, "buy1": KEY_1, "buy2": KEY_2, "buy3": KEY_3, "buy4": KEY_4, "buy5": KEY_5, "buy6": KEY_6, "buy7": KEY_7, "throw": KEY_G, "map": KEY_N,
+	"run": KEY_SHIFT, "interact": KEY_E, "brake": KEY_SPACE, "scores": KEY_TAB, "jump": KEY_SPACE, "wall": KEY_Q, "use": KEY_F, "team": KEY_T, "mute": KEY_M, "buy1": KEY_1, "buy2": KEY_2, "buy3": KEY_3, "buy4": KEY_4, "buy5": KEY_5, "buy6": KEY_6, "buy7": KEY_7, "throw": KEY_G, "map": KEY_N, "crouch": KEY_CTRL,
 }
 
 # Controller: sticks move and look, triggers aim and shoot. [axis, direction] or a button.
@@ -12,7 +12,7 @@ const PAD_AXES := {
 	"fire": [JOY_AXIS_TRIGGER_RIGHT, 1.0], "aim": [JOY_AXIS_TRIGGER_LEFT, 1.0],
 }
 const PAD_BUTTONS := {
-	"jump": JOY_BUTTON_A, "brake": JOY_BUTTON_A, "run": JOY_BUTTON_LEFT_STICK, "interact": JOY_BUTTON_Y, "use": JOY_BUTTON_X,
+	"jump": JOY_BUTTON_A, "brake": JOY_BUTTON_A, "run": JOY_BUTTON_LEFT_STICK, "crouch": JOY_BUTTON_RIGHT_STICK, "interact": JOY_BUTTON_Y, "use": JOY_BUTTON_X,
 	"team": JOY_BUTTON_B, "wall": JOY_BUTTON_RIGHT_SHOULDER, "throw": JOY_BUTTON_LEFT_SHOULDER, "scores": JOY_BUTTON_BACK,
 	"pause": JOY_BUTTON_START, "map": JOY_BUTTON_DPAD_DOWN, "buy1": JOY_BUTTON_DPAD_LEFT, "buy2": JOY_BUTTON_DPAD_UP, "buy3": JOY_BUTTON_DPAD_RIGHT,
 }

@@ -25,7 +25,7 @@ static func offset(at_yaw: float, at_pitch: float, dist: float) -> Vector3:
 	return Vector3(0, sin(at_pitch), cos(at_pitch)).rotated(Vector3.UP, at_yaw) * dist
 
 func look(mouse: Vector2) -> void:
-	var k := SENSITIVITY * Settings.sensitivity
+	var k := SENSITIVITY * Settings.sensitivity * clampf(fov / Settings.fov, 0.15, 1.0) # zoomed in: slower, so aiming stays precise
 	yaw = wrapf(yaw - mouse.x * k, -PI, PI)
 	pitch = clampf(pitch + mouse.y * k * (-1.0 if Settings.invert_y else 1.0), MIN_PITCH, MAX_PITCH)
 	idle = 0.0
