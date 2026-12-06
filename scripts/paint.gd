@@ -36,17 +36,29 @@ static func car_hits(car_pos: Vector3, yaw: float, point: Vector3) -> bool:
 	return absf(local.x) <= 1.0 + 0.4 and absf(local.z) <= 2.0 + 0.4 and absf(local.y) < 1.5
 
 class Hopper extends RefCounted:
+	var weapon := 0
+	var cooldown := Paint.COOLDOWN
+	var size := Paint.HOPPER_SIZE
+	var refill := Paint.REFILL
 	var _shots := float(Paint.HOPPER_SIZE)
 	var _at := 0.0
 	var _last_fire := -INF
 
+	func _init(weapon_id := 0) -> void:
+		var def := Weapon.get_def(weapon_id)
+		weapon = weapon_id
+		cooldown = def.cooldown
+		size = def.mag
+		refill = def.refill
+		_shots = float(size)
+
 	func shots(now: float) -> int:
-		return int(minf(_shots + maxf(now - _at, 0.0) / Paint.REFILL, Paint.HOPPER_SIZE))
+		return int(minf(_shots + maxf(now - _at, 0.0) / refill, size))
 
 	func try_fire(now: float) -> bool:
-		if now - _last_fire < Paint.COOLDOWN or shots(now) < 1:
+		if now - _last_fire < cooldown or shots(now) < 1:
 			return false
-		_shots = minf(_shots + maxf(now - _at, 0.0) / Paint.REFILL, Paint.HOPPER_SIZE) - 1.0
+		_shots = minf(_shots + maxf(now - _at, 0.0) / refill, size) - 1.0
 		_at = now
 		_last_fire = now
 		return true

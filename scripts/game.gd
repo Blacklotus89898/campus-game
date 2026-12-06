@@ -39,6 +39,8 @@ var sites: Array[Vector3] = []
 var defender_spots: Array[Vector3] = []
 var wall_nodes: Array[StaticBody3D] = []
 var building_outlines: Array = []
+var pack_spots: Array[Vector3] = []
+var pack_nodes: Array[MeshInstance3D] = []
 var bomb_mark := MeshInstance3D.new()
 var _using := false
 var banner := Label.new()
@@ -86,7 +88,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    1-3 buy (warm-up)    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -208,6 +210,33 @@ func _make_sites() -> void:
 	bomb_mark.mesh.material = bomb_material
 	bomb_mark.visible = false
 	add_child(bomb_mark)
+	# Health packs: beside each site, and on the main street.
+	var spots: Array[Vector2] = []
+	for s in sites:
+		spots.append(Vector2(s.x + 10.0, s.z))
+	spots.append(Vector2(sites[0].x - 12.0, sites[0].z + 14.0))
+	spots.append(Vector2(0.0, 24.0))
+	for v in spots:
+		var spot := Strike.free_spot(v, outlines)
+		pack_spots.append(Vector3(spot.x, World.height(spot.x, spot.y) + 0.6, spot.y))
+	for pos in pack_spots:
+		var pack := MeshInstance3D.new()
+		pack.mesh = BoxMesh.new()
+		pack.mesh.size = Vector3(0.7, 0.7, 0.7)
+		var pack_material := StandardMaterial3D.new()
+		pack_material.albedo_color = Color(0.2, 0.9, 0.3)
+		pack.mesh.material = pack_material
+		pack.position = pos
+		pack.visible = false
+		add_child(pack)
+		pack_nodes.append(pack)
+
+func show_packs(flags: Array) -> void:
+	for i in pack_nodes.size():
+		pack_nodes[i].visible = i < flags.size() and flags[i]
+
+func _my_weapon() -> int:
+	return net.strike.weapon.get(multiplayer.get_unique_id(), Weapon.PISTOL) if net.strike_mode else Weapon.PISTOL
 
 # Where this player starts a Strike round: attackers on the main street, defenders between the two bomb sites.
 func team_spawn(s: Strike, id: int) -> Vector3:
@@ -276,7 +305,7 @@ func on_round(fresh: bool) -> void:
 		for s in splats:
 			s.queue_free()
 		splats.clear()
-		hopper = Paint.Hopper.new()
+		hopper = Paint.Hopper.new(_my_weapon())
 		for p in [player] + remotes.values():
 			p.slow_left = 0.0
 			p.stun_left = 0.0
@@ -306,6 +335,8 @@ func on_strike(fresh: bool) -> void:
 		else:
 			p.visible = alive and p.visible if not fresh else alive
 			p.collider.set_deferred("disabled", not alive)
+	if hopper.weapon != _my_weapon():
+		hopper = Paint.Hopper.new(_my_weapon())
 	bomb_mark.visible = s.bomb == Strike.PLANTED
 	bomb_mark.position = s.bomb_pos + Vector3.UP * 0.3
 
@@ -335,6 +366,12 @@ func strike_status_text() -> String:
 	var line := "%s %s   HP %d" % [Strike.TEAM_NAMES[s.teams[me]], role, s.hp.get(me, 0)]
 	if not s.is_alive(me) and s.phase == Strike.LIVE:
 		line += "   (out until next round)"
+	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
+	if s.phase == Strike.WARMUP:
+		var menu: Array[String] = []
+		for i in Weapon.TABLE.size():
+			menu.append("%d %s%s" % [i + 1, Weapon.TABLE[i].name, "" if Weapon.TABLE[i].price == 0 else " $" + str(Weapon.TABLE[i].price)])
+		line += "\nBUY: " + "   ".join(menu)
 	if s.bomb == Strike.PLANTED:
 		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
 	elif s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE:
@@ -501,6 +538,9 @@ func _physics_process(delta: float) -> void:
 	if want_use != _using:
 		_using = want_use
 		net.request_use(want_use)
+	for i in 3:
+		if Input.is_action_just_pressed("buy%d" % (i + 1)) and net.strike_mode:
+			net.request_buy(i)
 	if Input.is_action_just_pressed("wall"):
 		place_wall()
 	if Input.is_action_just_pressed("team") and net.strike_mode:

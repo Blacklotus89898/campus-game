@@ -26,6 +26,12 @@ const TEAM_NAMES: Array[String] = ["Blue", "Orange"]
 const TEAM_COLORS: Array[Color] = [Color(0.2, 0.45, 0.95), Color(0.95, 0.5, 0.1)]
 const SITE_RADIUS := 7.0
 const DEFUSE_RANGE := 3.5
+const START_MONEY := 1600
+const WIN_BONUS := 3000
+const LOSS_BONUS := 1900
+const KILL_BONUS := 300
+const MAX_MONEY := 9000
+const HEAL := 50
 
 var warmup_time := WARMUP_TIME
 var live_time := LIVE_TIME
@@ -36,6 +42,8 @@ var round_no := 1
 var wins: Array = [0, 0]
 var teams: Dictionary = {} # id -> BLUE / ORANGE
 var hp: Dictionary = {} # id -> health
+var money: Dictionary = {} # id -> round money
+var weapon: Dictionary = {} # id -> Weapon id, kept until the match ends
 var bomb := NO_BOMB
 var bomb_left := 0.0
 var bomb_site := -1
@@ -67,6 +75,8 @@ func add_player(id: int, want := -1) -> void:
 		return
 	teams[id] = choose_team(want)
 	hp[id] = HP if phase == WARMUP else 0
+	money[id] = START_MONEY
+	weapon[id] = Weapon.PISTOL
 
 # Only in the warm-up, and only if the teams stay balanced.
 func switch_team(id: int, want: int) -> bool:
@@ -101,6 +111,8 @@ static func _clear(p: Vector2, outlines: Array, clearance: float) -> bool:
 	return true
 
 func remove_player(id: int) -> void:
+	money.erase(id)
+	weapon.erase(id)
 	teams.erase(id)
 	hp.erase(id)
 
@@ -140,6 +152,28 @@ func damage(shooter: int, victim: int, amount := DAMAGE) -> bool:
 		return false
 	hp[victim] = maxi(hp[victim] - amount, 0)
 	return hp[victim] == 0
+
+# Buy a weapon in the warm-up. The pistol is free (switch back any time).
+func buy(id: int, want: int) -> bool:
+	if phase != WARMUP or not teams.has(id) or not Weapon.valid(want):
+		return false
+	var price: int = Weapon.get_def(want).price
+	if weapon.get(id, 0) == want or money.get(id, 0) < price:
+		return false
+	money[id] = money[id] - price
+	weapon[id] = want
+	return true
+
+func add_money(id: int, amount: int) -> void:
+	if teams.has(id):
+		money[id] = clampi(money.get(id, 0) + amount, 0, MAX_MONEY)
+
+# A health pack: only while live, only for the living, only if hurt.
+func heal(id: int, amount := HEAL) -> bool:
+	if phase != LIVE or not is_alive(id) or hp[id] >= HP:
+		return false
+	hp[id] = mini(hp[id] + amount, HP)
+	return true
 
 # planter_site: index of the bomb site an alive attacker is holding "use" in, or -1. defuser_near: an alive defender holds "use" at the bomb.
 func use(planter_site: int, defuser_near: bool, delta: float) -> void:
@@ -192,6 +226,9 @@ func tick(delta: float) -> String:
 			left -= delta
 			if left <= 0.0:
 				if match_over:
+					for id in teams:
+						money[id] = START_MONEY
+						weapon[id] = Weapon.PISTOL
 					wins = [0, 0]
 					round_no = 1
 					match_over = false
@@ -207,6 +244,8 @@ func _end_round(winner: int, reason: String) -> String:
 	left = over_time
 	last_winner = winner
 	wins[winner] += 1
+	for id in teams:
+		add_money(id, WIN_BONUS if teams[id] == winner else LOSS_BONUS)
 	message = "%s wins: %s" % [TEAM_NAMES[winner], reason]
 	if wins[winner] >= WINS_NEEDED:
 		match_over = true
@@ -214,7 +253,7 @@ func _end_round(winner: int, reason: String) -> String:
 	return "round_over"
 
 func to_dict() -> Dictionary:
-	return {"phase": phase, "left": left, "round_no": round_no, "wins": wins, "teams": teams, "hp": hp, "bomb": bomb,
+	return {"phase": phase, "left": left, "round_no": round_no, "wins": wins, "teams": teams, "hp": hp, "money": money, "weapon": weapon, "bomb": bomb,
 		"bomb_left": bomb_left, "bomb_site": bomb_site, "bomb_pos": bomb_pos, "progress": progress, "message": message, "last_winner": last_winner, "match_over": match_over}
 
 func from_dict(d: Dictionary) -> void:
@@ -224,6 +263,8 @@ func from_dict(d: Dictionary) -> void:
 	wins = d.wins.duplicate()
 	teams = d.teams.duplicate()
 	hp = d.hp.duplicate()
+	money = d.money.duplicate()
+	weapon = d.weapon.duplicate()
 	bomb = d.bomb
 	bomb_left = d.bomb_left
 	bomb_site = d.bomb_site

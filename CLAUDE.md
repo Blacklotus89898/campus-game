@@ -23,7 +23,9 @@ Map: `python -I tools/osm_to_campus.py data/osm_raw.json data/campus.json`. Do n
 - Milestone 4b (v0.5.0): paintball. Left click fires from the camera ray; `NetSession.host_fire(sender, from, dir, at)` validates and decides (raycast, `Paint.Hopper`, `Paint.ScoreGate`), then `_rpc_shot` -> `apply_shot` on every peer (tracer, splat cap 200, `Player.hit_by` slows 3 s). Rules/constants in `scripts/paint.gd`. Scores in `NetSession.scores` (roster label; Tab scoreboard is 4c).
 - v0.6-0.7: ramming, scoreboard (Tab), rounds, bullets (tracers/holes, visuals only).
 - v0.8.0 Strike mode (CS-style): `Strike` (scripts/strike.gd) = pure rules (teams, warm-up/live/over, hp, plant/defuse bomb, 7 wins, side swap). Host menu checkbox / `--strike`; `--team=blue|orange`. Net: `_rpc_strike`, `_rpc_use` (F), `_rpc_team` (T, warm-up), walls (Q, 3/round, cap 24). Space = jump, camera can aim up. Ramps now reach every building (`Ramps.SLOPES`). Sites A/B in `Game._make_sites`.
-- Next: 0.9 sound/hit feedback, 0.10 weapons/pickups, 0.11 cover, 0.12 easy join/lag, 0.13 chat.
+- v0.9: `Sfx` (sounds made in code), hit marker, kill feed, lag compensation (`NetSession.history`/`pos_at`), drivers exposed in Strike, wall placement limits (`Game.wall_blocked`).
+- v0.10: `Weapon` table (pistol/rapid/scatter, spread, pellets), `Strike.money/weapon/buy/heal`, buy keys 1-3 in warm-up, health packs (`Game.pack_spots`, `NetSession.host_check_packs`). Single test file: `ONLY=name "$GD" ... run_tests.gd`.
+- Next: 0.11 cover, 0.12 easy join/lag, 0.13 chat. (old line: 0.9 sound/hit feedback, 0.10 weapons/pickups, 0.11 cover, 0.12 easy join/lag, 0.13 chat.
 
 ## Windows build
 Templates are installed (4.7.2). Export: `"$GD" --headless --path . --export-release "Windows Desktop" build/CampusGame.exe`, then zip with a README (see build/README.txt, not committed). Re-send after every change: versions must match. After every build, also copy build/next/CampusGame.exe over build/CampusGame.exe (the user playtests that one; close running copies first).

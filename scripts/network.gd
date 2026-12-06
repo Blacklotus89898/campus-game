@@ -26,6 +26,7 @@ var using: Dictionary = {} # host: id -> holding the use key
 var walls: Array = [] # [pos, yaw] of every wall in the world
 var wall_counts: Dictionary = {} # host: id -> walls placed this round
 var _strike_sync := 0.0
+var rng := RandomNumberGenerator.new()
 var history: Dictionary = {} # host: id -> [[time, position], ...] for lag compensation
 var _resync := 0.0
 var ready_peers: Array[int] = []
@@ -209,6 +210,8 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 	_rpc_round.rpc_id(id, round.phase, round.left, round.number, scores, false)
 	for w in walls:
 		_rpc_wall.rpc_id(id, w[0], w[1])
+	if strike_mode and not pack_on.is_empty():
+		_rpc_packs.rpc_id(id, pack_on)
 	if strike_mode:
 		strike.add_player(id, team)
 		if strike.phase == Strike.WARMUP:
@@ -337,6 +340,8 @@ func _tick_strike(delta: float) -> void:
 			strike.bomb_left = maxf(strike.bomb_left - delta, 0.0)
 		return
 	host_strike_use(delta)
+	if strike.phase == Strike.LIVE:
+		host_check_packs(delta)
 	var event := strike.tick(delta)
 	if event == "next_round" or event == "match_reset":
 		if event == "match_reset":
@@ -402,6 +407,7 @@ func host_strike_respawn() -> void:
 			game.teleport_local(spot)
 		elif ready_peers.has(id):
 			_rpc_spawn.rpc_id(id, spot)
+	host_reset_packs()
 	broadcast_strike(true)
 
 @rpc("authority", "reliable")
@@ -442,6 +448,76 @@ func host_team(sender: int, team: int) -> bool:
 		return false
 	host_strike_respawn()
 	return true
+
+func request_buy(want: int) -> void:
+	if multiplayer.is_server():
+		host_buy(1, want)
+	elif is_online():
+		_rpc_buy.rpc_id(1, want)
+
+@rpc("any_peer", "reliable")
+func _rpc_buy(want: int) -> void:
+	if multiplayer.is_server():
+		host_buy(multiplayer.get_remote_sender_id(), want)
+
+func host_buy(sender: int, want: int) -> bool:
+	if not strike_mode or (sender != 1 and not ready_peers.has(sender)):
+		return false
+	if not strike.buy(sender, want):
+		return false
+	hoppers.erase(sender)
+	broadcast_strike(false)
+	return true
+
+# --- health packs ----------------------------------------------------------------
+
+const PACK_RESPAWN := 20.0
+const PACK_REACH := 1.8
+var pack_on: Array = [] # host: one flag per Game.pack_spots
+var pack_timer: Array = []
+
+func host_reset_packs() -> void:
+	pack_on = []
+	pack_timer = []
+	for i in game.pack_spots.size():
+		pack_on.append(true)
+		pack_timer.append(0.0)
+	_send_packs()
+
+func _send_packs() -> void:
+	for id in ready_peers:
+		_rpc_packs.rpc_id(id, pack_on)
+	game.show_packs(pack_on)
+
+func host_check_packs(delta: float) -> void:
+	if pack_on.size() != game.pack_spots.size():
+		host_reset_packs()
+	var changed := false
+	for i in pack_on.size():
+		if not pack_on[i]:
+			pack_timer[i] -= delta
+			if pack_timer[i] <= 0.0:
+				pack_on[i] = true
+				changed = true
+			continue
+		for id in strike.teams:
+			if not strike.is_alive(id) or not _on_foot(id):
+				continue
+			var where := _pos_of(id)
+			if Vector2(where.x, where.z).distance_to(Vector2(game.pack_spots[i].x, game.pack_spots[i].z)) > PACK_REACH:
+				continue
+			if strike.heal(id):
+				pack_on[i] = false
+				pack_timer[i] = PACK_RESPAWN
+				changed = true
+				broadcast_strike(false)
+				break
+	if changed:
+		_send_packs()
+
+@rpc("authority", "reliable")
+func _rpc_packs(flags: Array) -> void:
+	game.show_packs(flags)
 
 # --- walls ---------------------------------------------------------------------
 
@@ -554,51 +630,65 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 	var where: Vector3 = shooter.global_position if sender == 1 else states[sender][1]
 	if where.distance_to(from) > Paint.MAX_ORIGIN_DISTANCE:
 		return false
-	if not hoppers.has(sender):
-		hoppers[sender] = Paint.Hopper.new()
+	var weapon_id: int = strike.weapon.get(sender, Weapon.PISTOL) if strike_mode else Weapon.PISTOL
+	var def := Weapon.get_def(weapon_id)
+	if not hoppers.has(sender) or hoppers[sender].weapon != weapon_id:
+		hoppers[sender] = Paint.Hopper.new(weapon_id)
 	if not hoppers[sender].try_fire(at):
 		return false
-	var query := PhysicsRayQueryParameters3D.create(from, from + dir.normalized() * Paint.RANGE)
-	query.exclude = [shooter.get_rid()]
-	# Lag compensation: put the other players where the shooter saw them, shoot, put them back.
+	var moving := pos_at(sender, at, where).distance_to(pos_at(sender, at - 0.25, where)) > 1.0
+	var spread: float = def.spread + (def.move_spread if moving else 0.0)
+	# Lag compensation: put the other players where the shooter saw them, shoot every pellet, put them back.
 	var moved := {}
-	if sender != 1 or not game.remotes.is_empty():
-		for id in history:
-			var body := game.player_of(id)
-			if id == sender or body == null:
-				continue
-			moved[id] = body.global_position
-			body.global_position = pos_at(id, at - Paint.LAG_COMP, body.global_position)
-	var hit := game.get_world_3d().direct_space_state.intersect_ray(query)
+	for id in history:
+		var body := game.player_of(id)
+		if id == sender or body == null:
+			continue
+		moved[id] = body.global_position
+		body.global_position = pos_at(id, at - Paint.LAG_COMP, body.global_position)
+	var space := game.get_world_3d().direct_space_state
+	var shots: Array = [] # per pellet: [to, normal, victim]
+	var pellet_hits := {} # victim id -> pellets that hit
+	for i in int(def.pellets):
+		var pellet_dir := Weapon.bend(dir, spread, rng)
+		var query := PhysicsRayQueryParameters3D.create(from, from + pellet_dir * Paint.RANGE)
+		query.exclude = [shooter.get_rid()]
+		var hit := space.intersect_ray(query)
+		var to: Vector3 = hit.position if not hit.is_empty() else query.to
+		var normal: Vector3 = hit.normal if not hit.is_empty() else Vector3.UP
+		var victim := 0
+		if not hit.is_empty() and hit.collider is Player:
+			victim = game.id_of(hit.collider)
+		elif strike_mode and not hit.is_empty() and hit.collider is Car:
+			victim = hit.collider.driver # a driver is exposed: bullets hit the car and hurt whoever is in it
+		if victim != 0:
+			pellet_hits[victim] = pellet_hits.get(victim, 0) + 1
+		shots.append([to, normal, victim])
 	for id in moved:
 		game.player_of(id).global_position = moved[id]
-	var to: Vector3 = hit.position if not hit.is_empty() else query.to
-	var normal: Vector3 = hit.normal if not hit.is_empty() else Vector3.UP
-	var victim := 0
-	if not hit.is_empty() and hit.collider is Player:
-		victim = game.id_of(hit.collider)
-	elif strike_mode and not hit.is_empty() and hit.collider is Car:
-		victim = hit.collider.driver # a driver is exposed: bullets hit the car and hurt whoever is in it
-	var scored := false
-	if strike_mode:
-		if victim != 0:
+	var scored_victims := {}
+	for victim in pellet_hits:
+		if strike_mode:
 			var before: int = strike.hp.get(victim, 0)
-			var eliminated := strike.damage(sender, victim)
-			scored = strike.hp.get(victim, 0) < before
+			var eliminated := strike.damage(sender, victim, int(def.damage) * int(pellet_hits[victim]))
+			if strike.hp.get(victim, 0) < before:
+				scored_victims[victim] = true
 			if eliminated:
 				scores[sender] = scores.get(sender, 0) + 1
+				strike.add_money(sender, Strike.KILL_BONUS)
 				for id in ready_peers:
 					_rpc_kill.rpc_id(id, sender, victim)
 				apply_kill(sender, victim)
 				host_eject_dead()
-	else:
-		scored = victim != 0 and gate.try_score(victim, at)
-		if scored:
+		elif gate.try_score(victim, at):
+			scored_victims[victim] = true
 			scores[sender] = scores.get(sender, 0) + 1
-	for id in ready_peers:
-		_rpc_shot.rpc_id(id, sender, to, normal, victim if scored else 0, scores.get(sender, 0))
-	apply_shot(sender, to, normal, victim if scored else 0, scores.get(sender, 0))
-	if strike_mode and scored:
+	for shot in shots:
+		var shown: int = shot[2] if scored_victims.has(shot[2]) else 0
+		for id in ready_peers:
+			_rpc_shot.rpc_id(id, sender, shot[0], shot[1], shown, scores.get(sender, 0))
+		apply_shot(sender, shot[0], shot[1], shown, scores.get(sender, 0))
+	if strike_mode and not scored_victims.is_empty():
 		broadcast_strike(false)
 	return true
 
