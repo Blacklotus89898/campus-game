@@ -14,6 +14,7 @@ var color := Color(0.85, 0.15, 0.15)
 var display_name := ""
 var view_yaw := 0.0
 var collider := CollisionShape3D.new()
+var body_material := StandardMaterial3D.new()
 
 static func planar_velocity(input: Vector2, running: bool, yaw := 0.0) -> Vector3:
 	var dir := input.limit_length(1.0)
@@ -31,9 +32,8 @@ func _ready() -> void:
 	var mesh := CapsuleMesh.new()
 	mesh.radius = 0.4
 	mesh.height = HEIGHT
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	mesh.material = material
+	body_material.albedo_color = color
+	mesh.material = body_material
 	var body := MeshInstance3D.new()
 	body.mesh = mesh
 	body.position.y = HEIGHT / 2

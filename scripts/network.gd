@@ -14,6 +14,7 @@ var game: Game
 var bind_ip := "*"
 var local_name := "Player"
 var names: Dictionary = {} # id -> name
+var colors: Dictionary = {} # id -> palette index
 var ready_peers: Array[int] = []
 var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
 var address := ""
@@ -41,6 +42,7 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	multiplayer.multiplayer_peer = peer
 	local_name = clean(player_name)
 	names = {1: local_name}
+	colors = {1: game.local_color}
 	return OK
 
 func join(player_name: String, address_text: String, port := DEFAULT_PORT) -> Error:
@@ -63,6 +65,7 @@ func leave() -> void:
 	for id in game.remotes.keys():
 		game.remove_remote(id)
 	names.clear()
+	colors.clear()
 	ready_peers.clear()
 	states.clear()
 	for c in game.cars:
@@ -142,7 +145,7 @@ func _rpc_tick(all: Array) -> void:
 # --- joining and leaving -----------------------------------------------------
 
 func _on_connected() -> void:
-	_rpc_hello.rpc_id(1, local_name)
+	_rpc_hello.rpc_id(1, local_name, game.local_color)
 
 func _on_failed() -> void:
 	leave()
@@ -153,29 +156,32 @@ func _on_server_gone() -> void:
 	connection_lost.emit("Host left the game")
 
 @rpc("any_peer", "reliable")
-func _rpc_hello(player_name: String) -> void:
-	if not multiplayer.is_server():
-		return
-	var id := multiplayer.get_remote_sender_id()
+func _rpc_hello(player_name: String, color: int) -> void:
+	if multiplayer.is_server():
+		host_hello(multiplayer.get_remote_sender_id(), player_name, color)
+
+func host_hello(id: int, player_name: String, color: int) -> void:
 	if names.has(id):
 		return
 	names[id] = clean(player_name)
+	colors[id] = Palette.clamp_index(color)
 	var drivers: Array = []
 	var transforms: Array = []
 	for c in game.cars:
 		drivers.append(c.driver)
 		transforms.append([c.global_position, c.rotation.y])
-	_rpc_snapshot.rpc_id(id, names, drivers, transforms)
+	_rpc_snapshot.rpc_id(id, names, colors, drivers, transforms)
 	for other in ready_peers:
-		_rpc_joined.rpc_id(other, id, names[id])
-	game.add_remote(id, names[id])
+		_rpc_joined.rpc_id(other, id, names[id], colors[id])
+	game.add_remote(id, names[id], colors[id])
 	ready_peers.append(id)
 
 @rpc("authority", "reliable")
-func _rpc_snapshot(roster: Dictionary, drivers: Array, transforms: Array) -> void:
+func _rpc_snapshot(roster: Dictionary, palette: Dictionary, drivers: Array, transforms: Array) -> void:
 	names = roster
+	colors = palette
 	for id in roster:
-		game.add_remote(id, roster[id])
+		game.add_remote(id, roster[id], palette.get(id, -1))
 	for i in game.cars.size():
 		game.cars[i].global_position = transforms[i][0]
 		game.cars[i].rotation.y = transforms[i][1]
@@ -185,9 +191,10 @@ func _rpc_snapshot(roster: Dictionary, drivers: Array, transforms: Array) -> voi
 	game.player.position.x += ((multiplayer.get_unique_id() % 5) - 2) * 1.5
 
 @rpc("authority", "reliable")
-func _rpc_joined(id: int, player_name: String) -> void:
+func _rpc_joined(id: int, player_name: String, color: int) -> void:
 	names[id] = player_name
-	game.add_remote(id, player_name)
+	colors[id] = Palette.clamp_index(color)
+	game.add_remote(id, player_name, colors[id])
 
 @rpc("authority", "reliable")
 func _rpc_left(id: int) -> void:
@@ -203,6 +210,7 @@ func _on_peer_left(id: int) -> void:
 		if game.cars[i].driver == id:
 			set_driver(i, 0)
 	names.erase(id)
+	colors.erase(id)
 	game.remove_remote(id)
 	for other in ready_peers:
 		_rpc_left.rpc_id(other, id)
@@ -264,6 +272,11 @@ func _rpc_driver(idx: int, id: int) -> void:
 func apply_driver(idx: int, id: int) -> void:
 	var c := game.cars[idx]
 	c.driver = id
+	if id == 0:
+		c.reset_color()
+	else:
+		var index: int = game.local_color if id == multiplayer.get_unique_id() else colors.get(id, 0)
+		c.set_color(Palette.COLORS[Palette.clamp_index(index)])
 	if id == multiplayer.get_unique_id():
 		game.begin_driving(c)
 		return

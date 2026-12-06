@@ -18,11 +18,13 @@ var roster := Label.new()
 var toast := Label.new()
 var toast_left := 0.0
 var net := NetSession.new()
+var local_color := 0 # palette index
 var remotes: Dictionary = {} # peer id -> Player
 
 func _ready() -> void:
 	add_child(world)
 	world.build()
+	player.color = Palette.COLORS[Palette.clamp_index(local_color)]
 	player.position = SPAWN
 	add_child(player)
 	for i in CAR_SPOTS.size():
@@ -159,11 +161,11 @@ func local_state() -> Array:
 		return [local_car.global_position, local_car.rotation.y, cars.find(local_car), local_car.speed]
 	return [player.global_position, player.rotation.y, -1, 0.0]
 
-func add_remote(id: int, display_name: String) -> void:
+func add_remote(id: int, display_name: String, color_index := -1) -> void:
 	if id == multiplayer.get_unique_id() or remotes.has(id):
 		return
 	var p := Player.new()
-	p.color = Color.from_hsv(fposmod(id * 0.618, 1.0), 0.7, 0.9)
+	p.color = Palette.COLORS[color_index] if color_index >= 0 else Color.from_hsv(fposmod(id * 0.618, 1.0), 0.7, 0.9)
 	p.display_name = display_name
 	p.puppet = true
 	p.active = false
