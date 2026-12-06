@@ -16,6 +16,10 @@ var team_pick := -1
 var strike_check := CheckBox.new()
 var team_button := OptionButton.new()
 var codes_label := Label.new()
+var small_check := CheckBox.new()
+var bots_button := OptionButton.new()
+var settings_panel := SettingsPanel.new()
+var main_box: VBoxContainer
 
 func _ready() -> void:
 	var box := VBoxContainer.new()
@@ -52,6 +56,11 @@ func _ready() -> void:
 	box.add_child(team_button)
 	strike_check.text = "Strike mode (host: teams, bomb, health)"
 	box.add_child(strike_check)
+	small_check.text = "Small play area (Strike: around the bomb sites)"
+	box.add_child(small_check)
+	for n in [0, 2, 3, 4]:
+		bots_button.add_item("No bots" if n == 0 else "Bots: fill teams to %d (Strike)" % n, n)
+	box.add_child(bots_button)
 	port_edit.text = str(NetSession.DEFAULT_PORT)
 	port_edit.placeholder_text = "Port (UDP)"
 	box.add_child(port_edit)
@@ -62,6 +71,10 @@ func _ready() -> void:
 		var target := resolve_target(address_edit.text, parse_port(port_edit.text))
 		start_join(name_edit.text, target[0], target[1])))
 	box.add_child(_button("Play solo", start_solo))
+	box.add_child(_button("Settings", func():
+		settings_panel.sync_from_settings()
+		settings_panel.visible = true
+		main_box.visible = false))
 	var addresses := Label.new()
 	addresses.text = "Your addresses (tell friends): " + ", ".join(lan_addresses())
 	addresses.autowrap_mode = TextServer.AUTOWRAP_WORD
@@ -75,6 +88,12 @@ func _ready() -> void:
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.add_child(box)
+	main_box = box
+	settings_panel.visible = false
+	settings_panel.closed.connect(func():
+		settings_panel.visible = false
+		main_box.visible = true)
+	center.add_child(settings_panel)
 	menu.add_child(center)
 	add_child(menu)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -99,6 +118,10 @@ func _run_command_line(args: PackedStringArray) -> void:
 	var who: String = options.get("name", "Tester")
 	if options.has("strike"):
 		strike_check.button_pressed = true
+	if options.has("small"):
+		small_check.button_pressed = true
+	if options.has("bots"):
+		bots_button.select(maxi(bots_button.get_item_index(clampi(int(options.bots), 0, 4)), 0))
 	if options.has("team"):
 		pick_team(1 if str(options.team).to_lower() == "orange" else 0)
 	if options.has("color"):
@@ -167,6 +190,8 @@ func start_solo() -> void:
 func start_host(player_name: String, port := NetSession.DEFAULT_PORT) -> void:
 	_begin()
 	game.net.strike_mode = strike_check.button_pressed
+	game.net.small_area = small_check.button_pressed
+	game.net.bot_fill = bots_button.get_selected_id() if strike_check.button_pressed else 0
 	var err := game.net.host(player_name, port)
 	if err != OK:
 		leave("Could not host on port %d (in use?)" % port)

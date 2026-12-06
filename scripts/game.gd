@@ -56,6 +56,13 @@ var _using := false
 var banner := Label.new()
 var hopper_label := Label.new()
 var remotes: Dictionary = {} # peer id -> Player
+var pause_panel := SettingsPanel.new()
+var minimap := Minimap.new()
+var smokes: Array = [] # [centre, ends at, node]
+var blind_left := 0.0
+var area_ring: MeshInstance3D
+var _area_full: Array = [] # [centre (x, z), radius] of the small play area
+var pause_open := false
 
 func _ready() -> void:
 	add_child(world)
@@ -98,7 +105,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    1-3 buy (warm-up)    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    Enter chat (Shift+Enter team)    V radio    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click shoot    Q wall    1-3 buy (warm-up)    F plant/defuse    T switch team    Space jump (on foot)    Tab scores    M mute    Enter chat (Shift+Enter team)    V radio    G throw    N big map    Esc menu/settings    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -178,7 +185,232 @@ func _add_light_and_hud() -> void:
 	hud.add_child(hopper_label)
 	roster.position = Vector2(12, 52)
 	hud.add_child(roster)
+	minimap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(minimap)
+	pause_panel.visible = false
+	pause_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	pause_panel.changed.connect(func(): camera.fov = Settings.fov)
+	pause_panel.closed.connect(resume)
+	hud.add_child(pause_panel)
+	var resume_button := Button.new()
+	resume_button.text = "Resume"
+	resume_button.pressed.connect(resume)
+	pause_panel.extra.add_child(resume_button)
+	var leave_button := Button.new()
+	leave_button.text = "Leave game"
+	leave_button.pressed.connect(func():
+		var main := get_parent()
+		if main != null and main.has_method("leave"):
+			main.leave(""))
+	pause_panel.extra.add_child(leave_button)
 	add_child(hud)
+
+# What the map shows. In Strike only teammates (and yourself) are on it, never the other team.
+func minimap_blips() -> Array:
+	var out: Array = []
+	var me := multiplayer.get_unique_id()
+	var s := net.strike
+	var strike := net.strike_mode
+	for i in sites.size():
+		out.append({pos = Vector2(sites[i].x, sites[i].z), kind = "text", text = "ABCDEFGH"[i], color = Color(1, 0.85, 0.1)})
+	for c in cars:
+		out.append({pos = Vector2(c.global_position.x, c.global_position.z), kind = "square", size = 3.0, color = Color(0.7, 0.7, 0.7)})
+	for i in pack_nodes.size():
+		if pack_nodes[i].visible:
+			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Color(0.2, 0.9, 0.3)})
+	for cloud in smokes:
+		out.append({pos = Vector2(cloud[0].x, cloud[0].z), kind = "ring", size = Throwable.SMOKE_RADIUS, color = Color(0.8, 0.8, 0.8)})
+	for id in remotes:
+		var p: Player = remotes[id]
+		if strike:
+			if s.teams.get(id, -2) != s.teams.get(me, -1) or not s.is_alive(id):
+				continue
+			out.append({pos = Vector2(p.global_position.x, p.global_position.z), color = Strike.TEAM_COLORS[s.teams[id]]})
+		else:
+			out.append({pos = Vector2(p.global_position.x, p.global_position.z), color = p.own_color})
+	if strike and s.bomb == Strike.PLANTED:
+		out.append({pos = Vector2(s.bomb_pos.x, s.bomb_pos.z), kind = "square", size = 5.0, color = Color(1, 0.1, 0.1)})
+	var eye: Node3D = local_car if local_car != null else player
+	out.append({pos = Vector2(eye.global_position.x, eye.global_position.z), kind = "me", yaw = camera.yaw, color = Color.WHITE})
+	return out
+
+func update_minimap(big: bool) -> void:
+	var eye: Node3D = local_car if local_car != null else (camera.target if camera.target != null else player)
+	minimap.center = Vector2(eye.global_position.x, eye.global_position.z)
+	minimap.yaw = camera.yaw
+	minimap.big = big
+	minimap.blips = minimap_blips()
+	var area := play_area()
+	minimap.area_center = area[0]
+	minimap.area_radius = area[1]
+	if big:
+		var reach: float = area[1] if area[1] > 0.0 else 260.0
+		minimap.big_center = area[0] if area[1] > 0.0 else Vector2(0, 0)
+		minimap.big_scale = reach * 1.1 / (minf(minimap.size.x, minimap.size.y) * 0.45 if minimap.size.x > 0.0 else 300.0)
+
+# --- smoke and flash ---------------------------------------------------------------
+
+func try_throw() -> void:
+	if local_car != null or not player.active or not net.strike_mode:
+		return
+	var aim := -camera.global_transform.basis.z
+	aim.y += 0.25 # a little upwards: a lob
+	net.request_throw(player.global_position + Vector3.UP * 1.5, aim.normalized())
+
+# A throwable flies along the host's points, then goes off.
+func show_throw(_sender: int, kind: int, points: Array) -> void:
+	if points.is_empty():
+		return
+	var ball := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.15
+	mesh.height = 0.3
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.5, 0.5, 0.5) if kind == Strike.SMOKE else Color(1, 1, 0.7)
+	mesh.material = material
+	ball.mesh = mesh
+	add_child(ball)
+	ball.global_position = points[0]
+	var tween := create_tween()
+	for i in range(1, points.size()):
+		tween.tween_property(ball, "global_position", points[i], Throwable.STEP)
+	var at: Vector3 = points[points.size() - 1]
+	tween.tween_callback(func():
+		ball.queue_free()
+		net.detonate(kind, at))
+
+func add_smoke(at: Vector3) -> void:
+	var cloud := Node3D.new()
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.82, 0.82, 0.85)
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(at.x * 13.0 + at.z * 7.0)
+	for i in 14: # overlapping balls: solid enough to hide behind
+		var puff := MeshInstance3D.new()
+		var mesh := SphereMesh.new()
+		var r := rng.randf_range(2.2, 3.4)
+		mesh.radius = r
+		mesh.height = r * 2.0
+		mesh.material = material
+		puff.mesh = mesh
+		var a := TAU * i / 14.0
+		var spread := Throwable.SMOKE_RADIUS - r * 0.6
+		puff.position = Vector3(cos(a) * spread * rng.randf_range(0.2, 1.0), rng.randf_range(1.0, 3.5), sin(a) * spread * rng.randf_range(0.2, 1.0))
+		cloud.add_child(puff)
+	add_child(cloud)
+	cloud.global_position = at
+	smokes.append([at, NetSession.now() + Throwable.SMOKE_TIME, cloud])
+
+func on_flash(at: Vector3) -> void:
+	var eye := camera.global_position
+	var query := PhysicsRayQueryParameters3D.create(eye, at)
+	query.exclude = [player.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var clear: bool = hit.is_empty() or hit.position.distance_to(at) < 0.6
+	var t := Throwable.blind_time(eye, -camera.global_transform.basis.z, at, clear and not Throwable.smoked(eye, at, net.smokes))
+	sfx.play("boom", Sfx.volume_for(eye.distance_to(at)))
+	if t > 0.0:
+		blind_left = maxf(blind_left, t)
+
+func _tick_effects(delta: float) -> void:
+	var t := NetSession.now()
+	for cloud in smokes:
+		if cloud[1] <= t and is_instance_valid(cloud[2]):
+			cloud[2].queue_free()
+	smokes = smokes.filter(func(c): return c[1] > t)
+	net.expire_smokes()
+	if blind_left > 0.0:
+		blind_left = maxf(blind_left - delta, 0.0)
+		flash.color = Color(1, 1, 1, clampf(blind_left / 1.2, 0.0, 1.0))
+
+# --- the small play area ------------------------------------------------------------
+
+# [centre (x, z), radius]; radius 0 means the whole campus.
+func play_area() -> Array:
+	if not (net.strike_mode and net.strike.small):
+		return [Vector2.ZERO, 0.0]
+	if _area_full.is_empty():
+		_area_full = small_area_of(sites, defender_spots)
+	return _area_full
+
+# Around the bomb sites and both spawns, with room to move.
+static func small_area_of(site_list: Array, defenders: Array) -> Array:
+	var pts: Array[Vector2] = []
+	for p: Vector3 in site_list + defenders:
+		pts.append(Vector2(p.x, p.z))
+	for i in 8:
+		var s := start_spot(i)
+		pts.append(Vector2(s.x, s.z))
+	var box := Rect2(pts[0], Vector2.ZERO)
+	for p in pts:
+		box = box.expand(p)
+	var centre := box.get_center()
+	var reach := 0.0
+	for p in pts:
+		reach = maxf(reach, centre.distance_to(p))
+	return [centre, reach + 25.0]
+
+# Keep a body inside the area: returns where it may be.
+static func clamp_to_area(pos: Vector3, area: Array) -> Vector3:
+	var radius: float = area[1]
+	if radius <= 0.0:
+		return pos
+	var flat := Vector2(pos.x, pos.z)
+	var centre: Vector2 = area[0]
+	if flat.distance_to(centre) <= radius:
+		return pos
+	var inside := centre + (flat - centre).normalized() * (radius - 0.2)
+	return Vector3(inside.x, pos.y, inside.y)
+
+func _keep_in_area() -> void:
+	var area := play_area()
+	if area_ring != null:
+		area_ring.visible = area[1] > 0.0
+	if area[1] <= 0.0:
+		return
+	if area_ring == null:
+		area_ring = MeshInstance3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = area[1]
+		mesh.bottom_radius = area[1]
+		mesh.height = 8.0
+		mesh.cap_top = false
+		mesh.cap_bottom = false
+		mesh.radial_segments = 96
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color(1, 0.2, 0.2, 0.25)
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mesh.material = material
+		area_ring.mesh = mesh
+		add_child(area_ring)
+		area_ring.global_position = Vector3(area[0].x, 2.0, area[0].y)
+	var body: Node3D = local_car if local_car != null else player
+	var kept := clamp_to_area(body.global_position, area)
+	if kept != body.global_position:
+		body.global_position = kept
+		if body == local_car:
+			local_car.speed = -local_car.speed * 0.3
+			local_car.travel = Vector3.ZERO
+		else:
+			player.velocity = Vector3.ZERO
+		notify("Stay inside the red ring")
+
+# Esc: the pause menu with settings. Resume or a click on the game closes it.
+func open_pause() -> void:
+	pause_open = true
+	pause_panel.sync_from_settings()
+	pause_panel.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func resume() -> void:
+	pause_open = false
+	pause_panel.visible = false
+	pause_panel.waiting = ""
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # Everyone, best first: "1. Name  3".
 func scoreboard_text() -> String:
@@ -355,6 +587,12 @@ func on_round(fresh: bool) -> void:
 		for s in splats:
 			s.queue_free()
 		splats.clear()
+		for cloud in smokes:
+			if is_instance_valid(cloud[2]):
+				cloud[2].queue_free()
+		smokes.clear()
+		net.smokes.clear()
+		blind_left = 0.0
 		hopper = Paint.Hopper.new(_my_weapon())
 		for p in [player] + remotes.values():
 			p.slow_left = 0.0
@@ -440,10 +678,14 @@ func strike_status_text() -> String:
 	var eye: Node3D = local_car if local_car != null else (camera.target if camera.target != null else player)
 	line += "   " + site_distances_text(eye.global_position)
 	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
+	if s.utility.get(me, 0) != Strike.NO_UTILITY:
+		line += " + %s (G)" % Strike.UTILITY_NAMES[s.utility[me]]
 	if s.phase == Strike.WARMUP:
 		var menu: Array[String] = []
 		for i in Weapon.TABLE.size():
 			menu.append("%d %s%s" % [i + 1, Weapon.TABLE[i].name, "" if Weapon.TABLE[i].price == 0 else " $" + str(Weapon.TABLE[i].price)])
+		menu.append("4 Smoke $%d" % Strike.UTILITY_PRICES[Strike.SMOKE])
+		menu.append("5 Flash $%d" % Strike.UTILITY_PRICES[Strike.FLASH])
 		line += "\nBUY: " + "   ".join(menu)
 	if s.bomb == Strike.PLANTED:
 		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
@@ -620,6 +862,13 @@ func send_radio(index: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo) or Chat.typing:
 		return
+	if event.keycode == KEY_ESCAPE:
+		if pause_open:
+			resume()
+		else:
+			open_pause()
+		get_viewport().set_input_as_handled()
+		return
 	if event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
 		open_chat(event.shift_pressed)
 		get_viewport().set_input_as_handled()
@@ -671,6 +920,10 @@ func _physics_process(delta: float) -> void:
 		status.text = strike_status_text()
 	else:
 		round_label.text = "Round %d   %s" % [net.round.number, Round.clock_text(net.round.left)] if net.round.phase == Round.RUNNING else "Round %d" % net.round.number
+	update_minimap(not Chat.typing and Input.is_action_pressed("map"))
+	if pause_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		pause_open = false # clicked back into the game
+		pause_panel.visible = false
 	_refresh_chat()
 	_radio_block = maxf(_radio_block - delta, 0.0)
 	var keys := not Chat.typing # typing a message: keys type, they do not act
@@ -678,11 +931,13 @@ func _physics_process(delta: float) -> void:
 	if want_use != _using:
 		_using = want_use
 		net.request_use(want_use)
-	for i in 3:
+	for i in 5:
 		if Input.is_action_just_pressed("buy%d" % (i + 1)) and keys and net.strike_mode and not radio_open and _radio_block == 0.0:
 			net.request_buy(i)
 	if keys and Input.is_action_just_pressed("wall"):
 		place_wall()
+	if keys and Input.is_action_just_pressed("throw"):
+		try_throw()
 	if keys and Input.is_action_just_pressed("team") and net.strike_mode:
 		net.request_team(1 - net.strike.teams.get(multiplayer.get_unique_id(), 0))
 	banner.text = banner_text()
@@ -691,6 +946,8 @@ func _physics_process(delta: float) -> void:
 	if scoreboard.visible:
 		scoreboard.text = "SCOREBOARD\n" + (strike_scoreboard_text() if net.strike_mode else scoreboard_text())
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
+	_tick_effects(delta)
+	_keep_in_area()
 	hopper_label.text = "Ammo: " + "|".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
 	if Input.is_action_just_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		cycle_spectate()

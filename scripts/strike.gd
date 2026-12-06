@@ -32,6 +32,13 @@ const LOSS_BONUS := 1900
 const KILL_BONUS := 300
 const MAX_MONEY := 9000
 const HEAL := 50
+const NO_UTILITY := 0
+const SMOKE := 1
+const FLASH := 2
+const UTILITY_NAMES: Array[String] = ["", "Smoke", "Flash"]
+const UTILITY_PRICES: Array[int] = [0, 300, 200]
+const BUY_SMOKE := 3 # buy() choices after the weapons
+const BUY_FLASH := 4
 
 var warmup_time := WARMUP_TIME
 var live_time := LIVE_TIME
@@ -44,6 +51,8 @@ var teams: Dictionary = {} # id -> BLUE / ORANGE
 var hp: Dictionary = {} # id -> health
 var money: Dictionary = {} # id -> round money
 var weapon: Dictionary = {} # id -> Weapon id, kept until the match ends
+var utility: Dictionary = {} # id -> SMOKE / FLASH / NO_UTILITY: one throwable at a time, kept until thrown
+var small := false # play only inside the small area around the bomb sites
 var bomb := NO_BOMB
 var bomb_left := 0.0
 var bomb_site := -1
@@ -77,6 +86,7 @@ func add_player(id: int, want := -1) -> void:
 	hp[id] = HP if phase == WARMUP else 0
 	money[id] = START_MONEY
 	weapon[id] = Weapon.PISTOL
+	utility[id] = NO_UTILITY
 
 # Only in the warm-up, and only if the teams stay balanced.
 func switch_team(id: int, want: int) -> bool:
@@ -111,6 +121,7 @@ static func _clear(p: Vector2, outlines: Array, clearance: float) -> bool:
 	return true
 
 func remove_player(id: int) -> void:
+	utility.erase(id)
 	money.erase(id)
 	weapon.erase(id)
 	teams.erase(id)
@@ -146,6 +157,14 @@ func start_round() -> void:
 	phase = WARMUP
 	left = warmup_time
 
+# Throw: only live, alive, holding one. Returns the kind thrown, or NO_UTILITY.
+func take_utility(id: int) -> int:
+	if phase != LIVE or not is_alive(id):
+		return NO_UTILITY
+	var kind: int = utility.get(id, NO_UTILITY)
+	utility[id] = NO_UTILITY
+	return kind
+
 # Returns true if this hit eliminated the player. No friendly fire.
 func damage(shooter: int, victim: int, amount := DAMAGE) -> bool:
 	if phase != LIVE or not is_alive(victim) or not is_alive(shooter) or teams.get(shooter, -1) == teams.get(victim, -2):
@@ -155,7 +174,16 @@ func damage(shooter: int, victim: int, amount := DAMAGE) -> bool:
 
 # Buy a weapon in the warm-up. The pistol is free (switch back any time).
 func buy(id: int, want: int) -> bool:
-	if phase != WARMUP or not teams.has(id) or not Weapon.valid(want):
+	if phase != WARMUP or not teams.has(id):
+		return false
+	if want == BUY_SMOKE or want == BUY_FLASH:
+		var kind := SMOKE if want == BUY_SMOKE else FLASH
+		if utility.get(id, NO_UTILITY) != NO_UTILITY or money.get(id, 0) < UTILITY_PRICES[kind]:
+			return false
+		money[id] = money[id] - UTILITY_PRICES[kind]
+		utility[id] = kind
+		return true
+	if not Weapon.valid(want):
 		return false
 	var price: int = Weapon.get_def(want).price
 	if weapon.get(id, 0) == want or money.get(id, 0) < price:
@@ -229,6 +257,7 @@ func tick(delta: float) -> String:
 					for id in teams:
 						money[id] = START_MONEY
 						weapon[id] = Weapon.PISTOL
+						utility[id] = NO_UTILITY
 					wins = [0, 0]
 					round_no = 1
 					match_over = false
@@ -253,7 +282,7 @@ func _end_round(winner: int, reason: String) -> String:
 	return "round_over"
 
 func to_dict() -> Dictionary:
-	return {"phase": phase, "left": left, "round_no": round_no, "wins": wins, "teams": teams, "hp": hp, "money": money, "weapon": weapon, "bomb": bomb,
+	return {"phase": phase, "left": left, "round_no": round_no, "wins": wins, "teams": teams, "hp": hp, "money": money, "weapon": weapon, "utility": utility, "small": small, "bomb": bomb,
 		"bomb_left": bomb_left, "bomb_site": bomb_site, "bomb_pos": bomb_pos, "progress": progress, "message": message, "last_winner": last_winner, "match_over": match_over}
 
 func from_dict(d: Dictionary) -> void:
@@ -265,6 +294,8 @@ func from_dict(d: Dictionary) -> void:
 	hp = d.hp.duplicate()
 	money = d.money.duplicate()
 	weapon = d.weapon.duplicate()
+	utility = d.get("utility", {}).duplicate()
+	small = d.get("small", false)
 	bomb = d.bomb
 	bomb_left = d.bomb_left
 	bomb_site = d.bomb_site

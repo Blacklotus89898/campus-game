@@ -18,8 +18,9 @@ static func offset(at_yaw: float, at_pitch: float, dist: float) -> Vector3:
 	return Vector3(0, sin(at_pitch), cos(at_pitch)).rotated(Vector3.UP, at_yaw) * dist
 
 func look(mouse: Vector2) -> void:
-	yaw = wrapf(yaw - mouse.x * SENSITIVITY, -PI, PI)
-	pitch = clampf(pitch + mouse.y * SENSITIVITY, MIN_PITCH, MAX_PITCH)
+	var k := SENSITIVITY * Settings.sensitivity
+	yaw = wrapf(yaw - mouse.x * k, -PI, PI)
+	pitch = clampf(pitch + mouse.y * k * (-1.0 if Settings.invert_y else 1.0), MIN_PITCH, MAX_PITCH)
 	idle = 0.0
 
 func zoom(steps: float) -> void:
@@ -28,6 +29,7 @@ func zoom(steps: float) -> void:
 func _ready() -> void:
 	process_physics_priority = 10 # move after the target has moved
 	far = 2000.0
+	fov = Settings.fov
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -38,9 +40,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			zoom(1.0)
 		else:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	elif event.is_action_pressed("ui_cancel"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED # Esc (the pause menu) is in Game
 
 func _physics_process(delta: float) -> void:
 	if target == null:

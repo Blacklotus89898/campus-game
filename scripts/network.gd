@@ -22,6 +22,12 @@ var nudge_gate := Paint.ScoreGate.new() # host
 var round := Round.new()
 var strike_mode := false
 var strike := Strike.new()
+var small_area := false # host menu choice, copied into strike.small
+var bot_fill := 0 # host: add bots until each team has this many players
+var bots: Dictionary = {} # host: id -> Bot
+var _nav: BotNav
+var _next_bot := 0
+const BOT_ID_BASE := 1900000000 # bot ids: far from the small ids ENet hands out in practice
 var using: Dictionary = {} # host: id -> holding the use key
 var walls: Array = [] # [pos, yaw] of every wall in the world
 var wall_counts: Dictionary = {} # host: id -> walls placed this round
@@ -62,8 +68,10 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	names = {1: local_name}
 	colors = {1: game.local_color}
 	if strike_mode:
+		strike.small = small_area
 		strike.add_player(1, game.local_team)
 		host_strike_respawn()
+		host_fill_bots()
 	return OK
 
 func join(player_name: String, address_text: String, port := DEFAULT_PORT) -> Error:
@@ -125,6 +133,8 @@ func status() -> String:
 
 func _physics_process(delta: float) -> void:
 	if multiplayer.is_server():
+		for id in bots:
+			bots[id].update(delta)
 		record_history(now())
 	_tick_round(delta)
 	var peer := multiplayer.multiplayer_peer
@@ -240,6 +250,7 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 			host_strike_respawn()
 		else:
 			broadcast_strike(false)
+		host_fill_bots() # a bot makes room
 
 @rpc("authority", "reliable")
 func _rpc_snapshot(roster: Dictionary, palette: Dictionary, drivers: Array, transforms: Array) -> void:
@@ -279,9 +290,83 @@ func _on_peer_left(id: int) -> void:
 	if strike_mode:
 		strike.remove_player(id)
 		broadcast_strike(false)
+		host_fill_bots.call_deferred() # a bot takes the place
 	for i in game.cars.size():
 		if game.cars[i].driver == id:
 			set_driver(i, 0)
+	names.erase(id)
+	colors.erase(id)
+	game.remove_remote(id)
+	for other in ready_peers:
+		_rpc_left.rpc_id(other, id)
+
+# --- bots (host only, Strike only) ------------------------------------------------
+
+# Grid paths over the ground the bots use, built once.
+func bot_nav() -> BotNav:
+	if _nav == null:
+		_nav = BotNav.new()
+		var area := Game.small_area_of(game.sites, game.defender_spots)
+		var reach: float = area[1] + 40.0
+		var props: Array = []
+		for c in game.cover_plan:
+			var size: Vector3 = Cover.KINDS[c.kind].size
+			props.append([c.pos, maxf(size.x, size.z) / 2.0])
+		_nav.build(Rect2(area[0] - Vector2(reach, reach), Vector2(reach, reach) * 2.0), game.building_outlines, props)
+	return _nav
+
+# Add or remove bots so each team has `bot_fill` players (people count first).
+func host_fill_bots() -> void:
+	if not multiplayer.is_server() or not strike_mode:
+		return
+	var changed := false
+	for team in [Strike.BLUE, Strike.ORANGE]:
+		var count := strike.team_count(team)
+		while count < bot_fill:
+			_add_bot(team)
+			count += 1
+			changed = true
+		while count > bot_fill:
+			var gone := 0
+			for id in bots:
+				if strike.teams.get(id, -1) == team:
+					gone = id
+			if gone == 0:
+				break
+			remove_bot(gone)
+			count -= 1
+			changed = true
+	if changed:
+		if strike.phase == Strike.WARMUP:
+			host_strike_respawn()
+		else:
+			broadcast_strike(false)
+
+func _add_bot(team: int) -> int:
+	var id := BOT_ID_BASE + _next_bot
+	var label := "BOT " + Bot.NAMES[_next_bot % Bot.NAMES.size()]
+	_next_bot += 1
+	names[id] = label
+	colors[id] = 0
+	game.add_remote(id, label, 0)
+	var body: Player = game.remotes[id]
+	body.puppet = false # the host moves it
+	body.active = false
+	bots[id] = Bot.new(id, self, body)
+	strike.add_player(id, team)
+	strike.teams[id] = team
+	strike.hp[id] = Strike.HP if strike.phase == Strike.WARMUP else 0
+	for other in ready_peers:
+		_rpc_joined.rpc_id(other, id, label, 0)
+	return id
+
+func remove_bot(id: int) -> void:
+	bots.erase(id)
+	states.erase(id)
+	hoppers.erase(id)
+	using.erase(id)
+	scores.erase(id)
+	strike.remove_player(id)
 	names.erase(id)
 	colors.erase(id)
 	game.remove_remote(id)
@@ -433,6 +518,8 @@ func host_strike_respawn() -> void:
 			game.teleport_local(spot)
 		elif ready_peers.has(id):
 			_rpc_spawn.rpc_id(id, spot)
+		elif bots.has(id):
+			bots[id].teleport(spot)
 	host_reset_packs()
 	broadcast_strike(true)
 
@@ -473,6 +560,7 @@ func host_team(sender: int, team: int) -> bool:
 	if not strike.switch_team(sender, team):
 		return false
 	host_strike_respawn()
+	host_fill_bots()
 	return true
 
 func request_buy(want: int) -> void:
@@ -487,13 +575,68 @@ func _rpc_buy(want: int) -> void:
 		host_buy(multiplayer.get_remote_sender_id(), want)
 
 func host_buy(sender: int, want: int) -> bool:
-	if not strike_mode or (sender != 1 and not ready_peers.has(sender)):
+	if not strike_mode or (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)):
 		return false
 	if not strike.buy(sender, want):
 		return false
 	hoppers.erase(sender)
 	broadcast_strike(false)
 	return true
+
+# --- smoke and flash -------------------------------------------------------------
+
+var smokes: Array = [] # [centre, ends at] on every peer; the host's list also hides players from bots
+
+func request_throw(from: Vector3, dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_throw(1, from, dir)
+	elif is_online():
+		_rpc_throw_send.rpc_id(1, from, dir)
+
+@rpc("any_peer", "reliable")
+func _rpc_throw_send(from: Vector3, dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_throw(multiplayer.get_remote_sender_id(), from, dir)
+
+func host_throw(sender: int, from: Vector3, dir: Vector3) -> bool:
+	if not strike_mode or (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)):
+		return false
+	if not from.is_finite() or not dir.is_finite() or dir.length() < 0.5 or not _on_foot(sender):
+		return false
+	var body := game.player_of(sender)
+	if body == null or body.global_position.distance_to(from) > Paint.MAX_ORIGIN_DISTANCE:
+		return false
+	var kind := strike.take_utility(sender)
+	if kind == Strike.NO_UTILITY:
+		return false
+	var points := Throwable.flight(from, dir, game.get_world_3d().direct_space_state, [body.get_rid()])
+	for id in ready_peers:
+		_rpc_throw.rpc_id(id, sender, kind, points)
+	apply_throw(sender, kind, points)
+	broadcast_strike(false)
+	return true
+
+@rpc("authority", "reliable")
+func _rpc_throw(sender: int, kind: int, points: Array) -> void:
+	apply_throw(sender, kind, points)
+
+func apply_throw(sender: int, kind: int, points: Array) -> void:
+	game.show_throw(sender, kind, points)
+
+# Called on every peer when a throwable goes off (after its flight).
+func detonate(kind: int, at: Vector3) -> void:
+	if kind == Strike.SMOKE:
+		smokes.append([at, now() + Throwable.SMOKE_TIME])
+		game.add_smoke(at)
+	elif kind == Strike.FLASH:
+		game.on_flash(at)
+		if multiplayer.is_server():
+			for id in bots:
+				bots[id].flash(at)
+
+func expire_smokes() -> void:
+	var t := now()
+	smokes = smokes.filter(func(c): return c[1] > t)
 
 # --- health packs ----------------------------------------------------------------
 
@@ -687,7 +830,7 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 	elif round.phase != Round.RUNNING:
 		return false
 	var shooter := game.player_of(sender)
-	if shooter == null or (sender != 1 and not ready_peers.has(sender)):
+	if shooter == null or (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)):
 		return false
 	if not shooter.can_shoot() or not from.is_finite() or not dir.is_finite() or dir.length() < 0.5:
 		return false
