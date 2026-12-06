@@ -72,7 +72,10 @@ func run(t) -> void:
 	await t.frames(5)
 	t.check(p.global_position.x > 0.99 and p.global_position.x < 1.01, "puppet draws the interpolated spot (%f)" % p.global_position.x)
 	p.push_net(Vector3(60, 0, 0), 0.0)
+	await t.frames(2)
 	t.check(p.global_position.is_equal_approx(Vector3(60, 0, 0)), "a teleport snaps the puppet")
+	var body_at: Vector3 = PhysicsServer3D.body_get_state(p.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM).origin
+	t.check(body_at.distance_to(Vector3(60, 0, 0)) < 0.5, "and its physics body moves with it (bullets can hit it): %s" % str(body_at))
 	p.free()
 
 	# Ping

@@ -13,6 +13,7 @@ var puppet := false
 var net_pos := Vector3.ZERO
 var net_yaw := 0.0
 var smoother := NetSmoother.new()
+var _snap := false # a teleport arrived: jump there on the next physics step (moving the body outside a physics step does not reach the physics server)
 var color := Color(0.85, 0.15, 0.15)
 var display_name := ""
 var view_yaw := 0.0
@@ -63,7 +64,11 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if puppet:
 		tick(delta)
-		if smoother.size() >= 2:
+		if _snap:
+			_snap = false
+			global_position = net_pos
+			rotation.y = net_yaw
+		elif smoother.size() >= 2:
 			var s := smoother.sample(NetSession.now() - NetSmoother.DELAY)
 			global_position = s[0]
 			rotation.y = s[1]
@@ -78,7 +83,7 @@ func push_net(pos: Vector3, yaw: float) -> void:
 	net_pos = pos
 	net_yaw = yaw
 	if smoother.push(NetSession.now(), pos, yaw):
-		global_position = pos
+		_snap = true
 
 func can_shoot() -> bool:
 	return slow_left <= 0.0 and stun_left <= 0.0 and not frozen
