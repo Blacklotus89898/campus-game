@@ -24,4 +24,4 @@ Map: `python -I tools/osm_to_campus.py data/osm_raw.json data/campus.json`. Do n
 - Next: milestone 4c (ramming + scoreboard), see docs/superpowers/specs/2026-12-05-milestone-3-4-design.md. Host decides every hit and point.
 
 ## Windows build
-Templates are installed (4.7.2). Export: `"$GD" --headless --path . --export-release "Windows Desktop" build/CampusGame.exe`, then zip with a README (see build/README.txt, not committed). Re-send after every change: versions must match.
+Templates are installed (4.7.2). Export: `"$GD" --headless --path . --export-release "Windows Desktop" build/CampusGame.exe`, then zip with a README (see build/README.txt, not committed). Re-send after every change: versions must match. After every build, also copy build/next/CampusGame.exe over build/CampusGame.exe (the user playtests that one; close running copies first).
