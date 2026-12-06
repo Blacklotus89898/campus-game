@@ -154,7 +154,7 @@ func add_splat(pos: Vector3, normal: Vector3, color: Color) -> void:
 		splats.pop_front().queue_free()
 
 func on_local_hit(color: Color) -> void:
-	flash.color = Color(color.r, color.g, color.b, 0.7)
+	flash.color = Color(color.r, color.g, color.b, 0.5)
 
 func notify(text: String) -> void:
 	toast.text = text
