@@ -22,6 +22,7 @@ func _ready() -> void:
 	collider.shape = shape
 	collider.position.y = HEIGHT / 2
 	add_child(collider)
+	floor_snap_length = 0.5
 	var mesh := CapsuleMesh.new()
 	mesh.radius = 0.4
 	mesh.height = HEIGHT

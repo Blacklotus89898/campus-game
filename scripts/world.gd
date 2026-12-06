@@ -27,6 +27,56 @@ const ROADS: Array = [
 	[Vector3(40, 0.01, 0), Vector3(8, 0.02, 72)],
 ]
 
+# Approximate: metres climbed against metres walked up from the main street (-Z).
+const PROFILE: Array[Vector2] = [Vector2(0, 0), Vector2(30, 0), Vector2(150, 4), Vector2(260, 13), Vector2(400, 24), Vector2(600, 42)]
+const CELL := 4.0
+
+static func height(_x: float, z: float) -> float:
+	var u := -z
+	if u <= PROFILE[0].x:
+		return PROFILE[0].y
+	for i in range(1, PROFILE.size()):
+		if u <= PROFILE[i].x:
+			var a := PROFILE[i - 1]
+			var b := PROFILE[i]
+			return lerpf(a.y, b.y, (u - a.x) / (b.x - a.x))
+	return PROFILE[-1].y
+
+# area is in the XZ plane.
+static func make_terrain(area: Rect2) -> StaticBody3D:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cols := ceili(area.size.x / CELL)
+	var rows := ceili(area.size.y / CELL)
+	for i in cols:
+		for j in rows:
+			var x0 := area.position.x + i * CELL
+			var z0 := area.position.y + j * CELL
+			for c: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
+				var x := x0 + c.x * CELL
+				var z := z0 + c.y * CELL
+				var grade := (height(x, z - 1.0) - height(x, z + 1.0)) / 2.0
+				tool.set_normal(Vector3(0, 1, grade).normalized())
+				tool.add_vertex(Vector3(x, height(x, z), z))
+	return make_surface("Terrain", tool.commit(), Color(0.35, 0.55, 0.3))
+
+static func make_surface(body_name: String, mesh: ArrayMesh, color: Color) -> StaticBody3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = material
+	var shape := mesh.create_trimesh_shape()
+	shape.backface_collision = true
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	var body := StaticBody3D.new()
+	body.name = body_name
+	body.add_child(instance)
+	body.add_child(collider)
+	return body
+
 static func make_mesh(size: Vector3, color: Color) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size

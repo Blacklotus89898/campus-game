@@ -5,13 +5,14 @@ const MAX_SPEED := 18.0
 const MAX_REVERSE := 6.0
 const ACCEL := 9.0
 const BRAKE := 25.0
-const DRAG := 4.0
+const DRAG := 1.0
 const TURN := 2.2
 const GRAVITY := 20.0
 const SIZE := Vector3(2.0, 1.2, 4.0)
 
 var speed := 0.0
 var driven := false
+var model := Node3D.new()
 
 static func next_speed(current: float, throttle: float, braking: bool, delta: float) -> float:
 	if braking:
@@ -25,12 +26,15 @@ func _ready() -> void:
 	var collider := World.make_collider(SIZE)
 	collider.position.y = SIZE.y / 2 + 0.05
 	add_child(collider)
+	floor_stop_on_slope = false
+	floor_snap_length = 0.5
+	add_child(model)
 	var body := World.make_mesh(Vector3(2.0, 0.7, 4.0), Color(0.15, 0.3, 0.8))
 	body.position.y = 0.55
-	add_child(body)
+	model.add_child(body)
 	var cabin := World.make_mesh(Vector3(1.8, 0.6, 1.8), Color(0.7, 0.85, 0.95))
 	cabin.position = Vector3(0, 1.2, 0.3)
-	add_child(cabin)
+	model.add_child(cabin)
 
 func _physics_process(delta: float) -> void:
 	if driven:
@@ -42,10 +46,22 @@ func _physics_process(delta: float) -> void:
 func step(throttle: float, steer: float, braking: bool, delta: float) -> void:
 	speed = next_speed(speed, throttle, braking, delta)
 	rotate_y(steer * TURN * clampf(speed / 6.0, -1.0, 1.0) * delta)
-	var forward := -global_transform.basis.z
-	velocity.x = forward.x * speed
-	velocity.z = forward.z * speed
-	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+	var normal := get_floor_normal() if is_on_floor() else Vector3.UP
+	var forward := (-global_transform.basis.z).slide(normal).normalized()
+	if is_on_floor() and not braking:
+		speed = clampf(speed - GRAVITY * forward.y * delta, -MAX_SPEED, MAX_SPEED)
+	if braking and is_zero_approx(speed) and is_on_floor():
+		velocity = Vector3.ZERO # parked
+		return
+	if is_on_floor():
+		velocity = forward * speed
+	else:
+		velocity = Vector3(forward.x * speed, velocity.y - GRAVITY * delta, forward.z * speed)
 	move_and_slide()
 	if is_on_wall():
 		speed = get_real_velocity().dot(forward)
+	_tilt(normal)
+
+func _tilt(normal: Vector3) -> void:
+	var local := global_transform.basis.inverse() * normal
+	model.quaternion = Quaternion(Vector3.UP, local.normalized())
