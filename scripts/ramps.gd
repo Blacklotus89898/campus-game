@@ -161,7 +161,9 @@ static func build_all(data: Dictionary) -> Array[StaticBody3D]:
 		if p.is_empty():
 			push_warning("no room for a ramp to building %d" % int(entry.id))
 			continue
-		out.append(wedge(p.name, p.base, p.up, p.length, p.width, p.top))
+		var ramp := wedge(p.name, p.base, p.up, p.length, p.width, p.top)
+		ramp.set_meta("footprint", footprint(p.base, p.up, p.length, p.width)) # bots walk round it
+		out.append(ramp)
 	var start := STUNT_BASE
 	start.y = World.height(start.x, start.z)
 	out.append(wedge("RampStart", start, Vector2(1, 0), STUNT_LENGTH, WIDTH, start.y + STUNT_RISE))

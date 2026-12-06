@@ -78,6 +78,13 @@ func _watch() -> void:
 				report.append("  stuck? %s at %s (%s)" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE)), "attacker" if s.teams.get(id, -1) == s.attacker_team() else "defender"])
 	elif s.phase == Strike.OVER and last_phase != Strike.OVER:
 		print("round %d: %s (kills %d, planted %s)" % [s.round_no, s.message, kills, plants > 0])
+		if s.message.contains("Time ran out"):
+			var c := game.player_of(s.carrier)
+			var where: Vector3 = c.global_position if c != null else s.bomb_pos
+			var near := INF
+			for site in game.sites:
+				near = minf(near, Vector2(where.x, where.z).distance_to(Vector2(site.x, site.z)))
+			print("  bomb %s at %s, %.0f m from the nearest site" % ["carried" if s.carrier != 0 else "on the ground", str(where.snapped(Vector3.ONE)), near])
 		report.append("round %d: %s  (kills %d, bomb planted: %s, %.0f s)" % [s.round_no, s.message, kills, "yes" if plants > 0 else "no", Time.get_ticks_msec() / 1000.0 - started])
 		kills = 0
 		plants = 0

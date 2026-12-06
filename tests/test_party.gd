@@ -48,6 +48,7 @@ func run(t) -> void:
 	var a := h.join("A", PORT)
 	await h.wait_until(func(): return a.remotes.has(1) and host.remotes.size() == 1)
 	var a_id := a.multiplayer.get_unique_id()
+	t.check(host.net.party.it == 1, "hosting tag: the host starts as it")
 	t.check(await h.wait_until(func(): return a.net.party.mode == Party.TAG and a.net.party.it != 0), "the joiner learns the mode and who is it")
 	host.net.party.it = 1
 	host.net.party.immune_left = 0.0

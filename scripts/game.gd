@@ -50,6 +50,7 @@ var tips: Array[String] = []
 var tip_left := 0.0
 var _strike_tips_queued := false
 var hill_ring: MeshInstance3D
+var help_label := Label.new()
 var it_mark: MeshInstance3D
 var feed_lines: Array[String] = []
 var feed_left := 0.0
@@ -129,10 +130,9 @@ func _add_light_and_hud() -> void:
 	world_env.environment = env
 	add_child(world_env)
 	var hud := CanvasLayer.new()
-	var label := Label.new()
-	label.text = "WASD move    Shift run/drift    Click shoot    E car    Space jump/brake    Q wall    F plant/defuse    G throw    1-5 buy    Tab scores    N map    Enter chat    V radio    Esc settings + keys"
-	label.position = Vector2(12, 8)
-	hud.add_child(label)
+	help_label.text = help_text(false)
+	help_label.position = Vector2(12, 8)
+	hud.add_child(help_label)
 	var credit := Label.new()
 	credit.text = "Map data (c) OpenStreetMap contributors"
 	credit.position = Vector2(12, 30)
@@ -211,8 +211,10 @@ func _add_light_and_hud() -> void:
 	tip.add_theme_color_override("font_outline_color", Color.BLACK)
 	tip.add_theme_constant_override("outline_size", 6)
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	tip.position.y -= 150
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD
+	tip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	tip.offset_top = -190
+	tip.offset_bottom = -130
 	tip.visible = false
 	hud.add_child(tip)
 	hopper_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
@@ -652,6 +654,7 @@ func on_round(fresh: bool) -> void:
 # New Strike state arrived from the host.
 func on_strike(fresh: bool) -> void:
 	var s := net.strike
+	help_label.text = help_text(true)
 	queue_strike_tips()
 	if fresh:
 		on_round(true)
@@ -726,6 +729,13 @@ func site_distances_text(from: Vector3) -> String:
 # Where the king-of-the-hill ring can be: the two sites (it alternates).
 func hill_spots() -> Array[Vector3]:
 	return sites
+
+# The key line at the top: Strike keys only in Strike.
+static func help_text(strike: bool) -> String:
+	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    "
+	if strike:
+		keys += "Q wall    F plant/defuse    G throw    1-5 buy    V radio    "
+	return keys + "Tab scores    N map    Enter chat    Esc settings + keys"
 
 func party_status_text() -> String:
 	var p := net.party

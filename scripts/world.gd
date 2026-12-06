@@ -10,6 +10,7 @@ const LANDMARK_COLORS := {"arts": Color(0.74, 0.7, 0.62), "museum": Color(0.7, 0
 # Approximate: metres climbed against metres walked up from the main street (-Z).
 const PROFILE: Array[Vector2] = [Vector2(0, 0), Vector2(30, 0), Vector2(150, 4), Vector2(260, 13), Vector2(400, 24), Vector2(600, 42)]
 const CELL := 4.0
+var ramp_footprints: Array = [] # flat outlines of the roof ramps (bots path round them)
 
 static func height(_x: float, z: float) -> float:
 	var u := -z
@@ -167,6 +168,8 @@ func build() -> void:
 		_build_building(entry)
 	for r in Ramps.build_all(data):
 		add_child(r)
+		if r.has_meta("footprint"):
+			ramp_footprints.append(r.get_meta("footprint"))
 	add_child(Landmarks.gates(Vector2(data.gates[0], data.gates[1])))
 
 func _build_building(entry: Dictionary) -> void:

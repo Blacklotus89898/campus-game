@@ -63,6 +63,21 @@ func run(t) -> void:
 	var attackers: Array = host.net.bots.keys().filter(func(id): return s.teams[id] == s.attacker_team())
 	var defenders: Array = host.net.bots.keys().filter(func(id): return s.teams[id] == s.defender_team())
 	t.check(not attackers.is_empty() and not defenders.is_empty(), "bots on both sides")
+	# Roof ramps are walls to bots (their sides are): the grid blocks them.
+	var ramp_nav := host.net.bot_nav()
+	var ramp_cells := 0
+	var ramp_blocked := 0
+	var nav_rect := Rect2(ramp_nav.origin, Vector2(ramp_nav.cols, ramp_nav.rows) * BotNav.CELL)
+	for fp: PackedVector2Array in host.world.ramp_footprints:
+		var mid := Vector2.ZERO
+		for q in fp:
+			mid += q / fp.size()
+		if nav_rect.grow(-5.0).has_point(mid):
+			ramp_cells += 1
+			if ramp_nav.is_blocked(mid):
+				ramp_blocked += 1
+	t.check(not host.world.ramp_footprints.is_empty(), "the world knows where the ramps are")
+	t.check(ramp_cells > 0 and ramp_blocked == ramp_cells, "ramps in the bot area are blocked for bots (%d of %d)" % [ramp_blocked, ramp_cells])
 	s.phase = Strike.LIVE
 	s.left = 90.0
 	s.live_time = 90.0
