@@ -61,7 +61,10 @@ func _run_command_line(args: PackedStringArray) -> void:
 		start_join(who, target[0], target[1])
 	if options.has("report") and game != null:
 		await get_tree().create_timer(float(options.report)).timeout
-		print("REPORT ", who, ": ", game.net.status(), " | players: ", game.net.names.values(), " | remotes: ", game.remotes.size())
+		if game == null:
+			print("REPORT ", who, ": no game, menu says: ", message.text)
+		else:
+			print("REPORT ", who, ": ", game.net.status(), " | players: ", game.net.names.values(), " | remotes: ", game.remotes.size())
 		get_tree().quit()
 
 func _button(text: String, action: Callable) -> Button:
