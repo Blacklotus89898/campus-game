@@ -6,6 +6,10 @@ const NAMES: Array[String] = ["Ada", "Blaise", "Curie", "Dewey", "Euler", "Fermi
 const SIGHT := 50.0
 const REACTION := 0.45 # seconds before shooting someone just seen
 const AIM_ERROR := 0.035
+const AIM_FALLOFF := 25.0 # the aim error doubles every this many metres
+const THROW_MIN := 10.0
+const THROW_MAX := 21.0 # a throw reaches about 22 m on flat ground
+const HIDE_TIME := 1.8 # look away from its own flash
 const THINK_EVERY := 0.2
 const WAYPOINT_REACH := 1.6
 
@@ -27,6 +31,8 @@ var dodge_dir := Vector2.ZERO
 var plan_site := 0 # the site this bot goes to this round
 var bought_round := -1
 var hold_offset := Vector2.ZERO
+var hide_left := 0.0
+var hide_dir := Vector2.ZERO
 
 func _init(bot_id: int, session: NetSession, player: Player) -> void:
 	id = bot_id
@@ -42,6 +48,7 @@ func teleport(spot: Vector3) -> void:
 	goal = Vector2.INF
 	target = 0
 	blind_left = 0.0
+	hide_left = 0.0
 	net.history.erase(id)
 
 func flash(at: Vector3) -> void:
@@ -67,6 +74,12 @@ func update(delta: float) -> void:
 		return
 	blind_left = maxf(blind_left - delta, 0.0)
 	fire_left = maxf(fire_left - delta, 0.0)
+	if hide_left > 0.0:
+		hide_left -= delta
+		net.using[id] = false
+		_face(hide_dir)
+		body.step(Vector2.ZERO, false, delta)
+		return
 	think_left -= delta
 	if think_left <= 0.0:
 		think_left = THINK_EVERY
@@ -88,6 +101,48 @@ func _shop() -> void:
 	var money: int = net.strike.money.get(id, 0)
 	if money >= Weapon.get_def(Weapon.RAPID).price + 300 and net.strike.weapon.get(id, 0) == Weapon.PISTOL:
 		net.host_buy(id, Weapon.SCATTER if rng.randf() < 0.3 and money >= Weapon.get_def(Weapon.SCATTER).price else Weapon.RAPID)
+	# Spare money: a smoke or a flash.
+	if net.strike.utility.get(id, Strike.NO_UTILITY) == Strike.NO_UTILITY and rng.randf() < 0.7:
+		net.host_buy(id, Strike.BUY_SMOKE if rng.randf() < 0.55 else Strike.BUY_FLASH)
+
+# A direction that lobs a throwable from `from` to land near `to` (flat ground, 45 degrees at most).
+static func lob_dir(from: Vector3, to: Vector3) -> Vector3:
+	var flat := Vector2(to.x - from.x, to.z - from.z)
+	var reach := Throwable.SPEED * Throwable.SPEED / Throwable.GRAVITY
+	var angle := 0.5 * asin(clampf(flat.length() / reach, 0.0, 1.0))
+	var h := flat.normalized() * cos(angle)
+	return Vector3(h.x, sin(angle), h.y).normalized()
+
+# Like lob_dir, but tries shorter throws with the real flight (bounces and all) and keeps the closest landing.
+static func best_lob(from: Vector3, to: Vector3, space: PhysicsDirectSpaceState3D, exclude: Array[RID] = []) -> Vector3:
+	var best := lob_dir(from, to)
+	var best_miss := INF
+	for i in 7:
+		var aim := from.lerp(to, 1.0 - i * 0.1)
+		var dir := lob_dir(from, aim)
+		var points := Throwable.flight(from, dir, space, exclude)
+		var land: Vector3 = points[points.size() - 1]
+		var miss := Vector2(land.x - to.x, land.z - to.z).length()
+		if miss < best_miss:
+			best_miss = miss
+			best = dir
+	return best
+
+# Throw what it holds at `at`. After a flash it looks away until it goes off.
+func _throw_at(at: Vector3) -> bool:
+	var kind: int = net.strike.utility.get(id, Strike.NO_UTILITY)
+	if kind == Strike.NO_UTILITY:
+		return false
+	var eye := _eye()
+	var d := Vector2(at.x - eye.x, at.z - eye.z).length()
+	if d < THROW_MIN or d > THROW_MAX:
+		return false
+	if not net.host_throw(id, eye, best_lob(eye, at, body.get_world_3d().direct_space_state, [body.get_rid()])):
+		return false
+	if kind == Strike.FLASH:
+		hide_left = HIDE_TIME
+		hide_dir = Vector2(eye.x - at.x, eye.z - at.z)
+	return true
 
 func _eye() -> Vector3:
 	return body.global_position + Vector3.UP * 1.4
@@ -132,9 +187,12 @@ func _fight(enemy: Player, delta: float) -> void:
 		dodge_dir = Vector2(rng.randf_range(-1, 1), 0.0)
 	dodge_left -= delta
 	body.step(dodge_dir * 0.5, false, delta)
+	if reaction > 0.0 and net.strike.utility.get(id, 0) == Strike.SMOKE and net.strike.teams.get(id, -1) == net.strike.defender_team():
+		_throw_at(eye + to * 0.5) # defenders smoke off an attacker push
 	if reaction > 0.0 or blind_left > 0.0 or fire_left > 0.0:
 		return
-	var dir := Weapon.bend(to.normalized(), AIM_ERROR + (0.03 if enemy.velocity.length() > 2.0 else 0.0), rng)
+	var error := (AIM_ERROR + (0.03 if enemy.velocity.length() > 2.0 else 0.0)) * (1.0 + to.length() / AIM_FALLOFF)
+	var dir := Weapon.bend(to.normalized(), error, rng)
 	if net.host_fire(id, eye, dir):
 		fire_left = Weapon.get_def(net.strike.weapon.get(id, 0)).cooldown + rng.randf_range(0.05, 0.25)
 
@@ -149,8 +207,10 @@ func _objective() -> Array:
 			return [bomb + hold_offset, false]
 		return [bomb, true]
 	var site: Vector3 = sites[plan_site % sites.size()]
+	if attacking and s.carrier == 0 and s.phase == Strike.LIVE:
+		return [Vector2(s.bomb_pos.x, s.bomb_pos.z), false] # get the dropped bomb
 	if attacking:
-		return [Vector2(site.x, site.z), true]
+		return [Vector2(site.x, site.z), s.carrier == id]
 	return [Vector2(site.x, site.z) + hold_offset, false]
 
 func _go(delta: float) -> void:
@@ -163,6 +223,13 @@ func _go(delta: float) -> void:
 		body.step(Vector2.ZERO, false, delta)
 		return
 	net.using[id] = false
+	# Attackers near their site: smoke or flash it first.
+	if net.strike.carrier != 0 and net.strike.bomb == Strike.NO_BOMB and net.strike.teams.get(id, -1) == net.strike.attacker_team():
+		var d := here.distance_to(want)
+		if d > THROW_MIN + 1.0 and d < THROW_MAX - 1.0:
+			var site_y: float = net.game.sites[plan_site % net.game.sites.size()].y
+			if _throw_at(Vector3(want.x, site_y, want.y)):
+				return
 	if path.is_empty() or goal.distance_to(want) > 4.0:
 		goal = want
 		path = net.bot_nav().path(here, want)

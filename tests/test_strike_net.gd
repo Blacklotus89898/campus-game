@@ -67,6 +67,15 @@ func run(t) -> void:
 	a.player.global_position = host.sites[0] + Vector3(1, 0.2, 0)
 	await h.wait_until(func(): return host.net.states[a_id][1].distance_to(a.player.global_position) < 1.5 and host.net.states[a_id][1].distance_to(host.sites[0]) < 4.0)
 	host.net.using[a_id] = true
+	s.carrier = 0
+	s.bomb_pos = Vector3(500, 0, 500) # lying far away
+	host.net.host_strike_use(3.2)
+	t.check(s.bomb == Strike.NO_BOMB, "no bomb, no plant")
+	s.bomb_pos = a.player.global_position
+	host.net.host_track_bomb()
+	t.check(s.carrier == a_id, "standing on the dropped bomb picks it up")
+	host.net.host_track_bomb()
+	t.check(s.bomb_pos.distance_to(host.net.states[a_id][1]) < 0.1, "the bomb follows its carrier")
 	host.net.host_strike_use(3.2)
 	t.check(s.bomb == Strike.PLANTED and s.bomb_site == 0 and s.bomb_pos.distance_to(host.sites[0]) < 0.1, "bomb planted at the site")
 	t.check(await h.wait_until(func(): return b.net.strike.bomb == Strike.PLANTED and b.bomb_mark.visible), "everyone sees the bomb")

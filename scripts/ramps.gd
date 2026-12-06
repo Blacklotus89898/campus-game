@@ -6,6 +6,7 @@ extends RefCounted
 const SHIFTS: Array[float] = [0.0, 3.0, -3.0, 6.0, -6.0, 9.0, -9.0, 12.0, -12.0, 15.0, -15.0, 18.0, -18.0, 21.0, -21.0, 24.0, -24.0, 30.0, -30.0]
 const SLOPES: Array[float] = [20.0, 27.0, 35.0, 40.0] # gentlest that fits; tall buildings need the steeper ones
 const WIDTH := 6.0
+const NARROW_WIDTH := 4.5 # last resort between close buildings
 # Outward directions to try, in order. The portico is on the south (+Z) side of arts and museum.
 const SIDES: Array[Vector2] = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, -1), Vector2(0, 1)]
 const STUNT_BASE := Vector3(34, 0, 19) # on the main street, just past the yellow car
@@ -86,19 +87,54 @@ static func plan(entry: Dictionary, outlines: Array, bounds: Array) -> Dictionar
 	var top := roof_top(outline, entry.h)
 	var front_side: bool = entry.kind == "arts" or entry.kind == "museum"
 	var ramp_name := "Ramp" + (str(entry.kind).replace("_", "").capitalize() if entry.kind != "" else str(int(entry.id)))
-	# Strict first: the whole ramp on open ground. Last resort: only the entrance has to be (the ramp may clip a neighbour).
-	for strict in [true, false]:
+	# Strict first: the whole ramp on open ground. Last resort: only the entrance has to be;
+	# then the ramp that cuts least into neighbours wins (a steeper, shorter one usually does).
+	for slope in SLOPES:
+		for out in SIDES:
+			if front_side and out == Vector2(0, 1):
+				continue
+			for shift in SHIFTS:
+				var found := _try(outline, out, shift, top, slope, outlines, bounds, ramp_name, true)
+				if not found.is_empty():
+					return found
+	var best := {}
+	var best_overlap := INF
+	for width in [WIDTH, NARROW_WIDTH]:
 		for slope in SLOPES:
 			for out in SIDES:
 				if front_side and out == Vector2(0, 1):
 					continue
 				for shift in SHIFTS:
-					var found := _try(outline, out, shift, top, slope, outlines, bounds, ramp_name, strict)
-					if not found.is_empty():
-						return found
-	return {}
+					var found := _try(outline, out, shift, top, slope, outlines, bounds, ramp_name, false, width)
+					if found.is_empty():
+						continue
+					var overlap := overlap_area(footprint(found.base, found.up, found.length - 0.4, width), outlines, outline)
+					if overlap < best_overlap - 0.5:
+						best = found
+						best_overlap = overlap
+		if best_overlap < 0.5:
+			break
+	return best
 
-static func _try(outline: PackedVector2Array, out: Vector2, shift: float, top: float, slope: float, outlines: Array, bounds: Array, ramp_name: String, strict: bool) -> Dictionary:
+# Square metres of `shape` inside buildings other than `own`.
+static func overlap_area(shape: PackedVector2Array, outlines: Array, own: PackedVector2Array) -> float:
+	var area := 0.0
+	for outline: PackedVector2Array in outlines:
+		if outline == own:
+			continue
+		for part in Geometry2D.intersect_polygons(shape, outline):
+			area += absf(_area(part))
+	return area
+
+static func _area(poly: PackedVector2Array) -> float:
+	var sum := 0.0
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		sum += a.x * b.y - b.x * a.y
+	return sum * 0.5
+
+static func _try(outline: PackedVector2Array, out: Vector2, shift: float, top: float, slope: float, outlines: Array, bounds: Array, ramp_name: String, strict: bool, width := WIDTH) -> Dictionary:
 	if true:
 		if true:
 			var edge := edge_point(outline, out, shift)
@@ -109,10 +145,10 @@ static func _try(outline: PackedVector2Array, out: Vector2, shift: float, top: f
 			var base2 := edge + out * length
 			var base := Vector3(base2.x, World.height(base2.x, base2.y), base2.y)
 			var up := -out
-			var shape := footprint(base, up, length - 0.4, WIDTH) # stops short of the wall; the top end touches it
-			var entrance := footprint(base, up, 8.0, WIDTH)
+			var shape := footprint(base, up, length - 0.4, width) # stops short of the wall; the top end touches it
+			var entrance := footprint(base, up, 8.0, width)
 			if clear(shape if strict else entrance, outlines, bounds):
-				return {"name": ramp_name, "base": base, "up": up, "length": length, "top": top}
+				return {"name": ramp_name, "base": base, "up": up, "length": length, "top": top, "width": width}
 	return {}
 
 static func build_all(data: Dictionary) -> Array[StaticBody3D]:
@@ -125,7 +161,7 @@ static func build_all(data: Dictionary) -> Array[StaticBody3D]:
 		if p.is_empty():
 			push_warning("no room for a ramp to building %d" % int(entry.id))
 			continue
-		out.append(wedge(p.name, p.base, p.up, p.length, WIDTH, p.top))
+		out.append(wedge(p.name, p.base, p.up, p.length, p.width, p.top))
 	var start := STUNT_BASE
 	start.y = World.height(start.x, start.z)
 	out.append(wedge("RampStart", start, Vector2(1, 0), STUNT_LENGTH, WIDTH, start.y + STUNT_RISE))

@@ -16,8 +16,9 @@ func run(t) -> void:
 		var rise: float = p.top - p.base.y
 		var slope := rad_to_deg(atan(rise / p.length))
 		t.check(slope <= 41.0 and slope > 5.0, "building %d slope %f" % [int(entry.id), slope])
-		t.check(Ramps.clear(Ramps.footprint(p.base, p.up, 8.0, Ramps.WIDTH), outlines, data.bounds), "building %d ramp entrance is on open ground" % int(entry.id))
-		if not Ramps.clear(Ramps.footprint(p.base, p.up, p.length - 0.4, Ramps.WIDTH), outlines, data.bounds):
+		t.check(Ramps.clear(Ramps.footprint(p.base, p.up, 8.0, p.width), outlines, data.bounds), "building %d ramp entrance is on open ground" % int(entry.id))
+		var own := World.points(entry.pts)
+		if Ramps.overlap_area(Ramps.footprint(p.base, p.up, p.length - 0.4, p.width), outlines, own) > 1.0:
 			clipped += 1
 		var top_end: Vector2 = Vector2(p.base.x, p.base.z) + p.up * p.length
 		var inside := false
@@ -26,7 +27,7 @@ func run(t) -> void:
 				inside = true
 		t.check(inside, "building %d ramp ends at its roof" % int(entry.id))
 
-	t.check(clipped <= 3, "at most 3 ramps (a 45 m tower and a twin pair) clip a neighbour, got %d" % clipped)
+	t.check(clipped == 0, "no ramp cuts into a neighbouring building, got %d" % clipped)
 
 	# Geometry: a ray down the middle hits the slope at half height.
 	var w := Ramps.wedge("T", Vector3(0, 0, 0), Vector2(1, 0), 20.0, 6.0, 8.0)

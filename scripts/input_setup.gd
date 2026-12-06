@@ -11,6 +11,11 @@ func _enter_tree() -> void:
 		var click := InputEventMouseButton.new()
 		click.button_index = MOUSE_BUTTON_LEFT
 		InputMap.action_add_event("fire", click)
+	if not InputMap.has_action("aim"):
+		InputMap.add_action("aim")
+		var right := InputEventMouseButton.new()
+		right.button_index = MOUSE_BUTTON_RIGHT
+		InputMap.action_add_event("aim", right)
 	Settings.load_from()
 	Settings.apply_keys()
 	Settings.apply_volume()

@@ -12,6 +12,7 @@ var fov_slider := HSlider.new()
 var volume_slider := HSlider.new()
 var invert_check := CheckBox.new()
 var fullscreen_check := CheckBox.new()
+var music_check := CheckBox.new()
 var vsync_check := CheckBox.new()
 var shadows_check := CheckBox.new()
 var fps_button := OptionButton.new()
@@ -38,6 +39,11 @@ func _ready() -> void:
 	box.add_child(_slider_row("Volume", volume_slider, 0.0, 1.0, 0.05, Settings.volume, func(v: float):
 		Settings.volume = v
 		Settings.apply_volume()))
+	music_check.text = "Music"
+	music_check.toggled.connect(func(on: bool):
+		Settings.music = on
+		_store())
+	box.add_child(music_check)
 	var video := HBoxContainer.new()
 	fullscreen_check.text = "Fullscreen (F11)"
 	fullscreen_check.toggled.connect(func(on: bool):
@@ -137,6 +143,7 @@ func sync_from_settings() -> void:
 	volume_slider.set_value_no_signal(Settings.volume)
 	invert_check.set_pressed_no_signal(Settings.invert_y)
 	fullscreen_check.set_pressed_no_signal(Settings.fullscreen)
+	music_check.set_pressed_no_signal(Settings.music)
 	vsync_check.set_pressed_no_signal(Settings.vsync)
 	shadows_check.set_pressed_no_signal(Settings.shadows)
 	fps_button.select(maxi(fps_button.get_item_index(Settings.max_fps), 0))

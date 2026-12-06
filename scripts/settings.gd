@@ -16,6 +16,9 @@ static var sensitivity := 1.0 # times FollowCamera.SENSITIVITY
 static var invert_y := false
 static var fov := 75.0
 static var volume := 0.8 # 0..1, the whole game
+static var music := true
+static var tips_done := false # first-game tips were shown
+static var strike_tips_done := false
 static var bindings: Dictionary = {} # action -> physical keycode, only the changed ones
 static var fullscreen := false
 static var vsync := true
@@ -50,6 +53,9 @@ static func save(path := "") -> Error:
 	cfg.set_value("mouse", "invert_y", invert_y)
 	cfg.set_value("view", "fov", fov)
 	cfg.set_value("sound", "volume", volume)
+	cfg.set_value("sound", "music", music)
+	cfg.set_value("profile", "tips_done", tips_done)
+	cfg.set_value("profile", "strike_tips_done", strike_tips_done)
 	for action in bindings:
 		cfg.set_value("keys", action, bindings[action])
 	cfg.set_value("video", "fullscreen", fullscreen)
@@ -76,6 +82,9 @@ static func load_from(path := "") -> void:
 	invert_y = cfg.get_value("mouse", "invert_y", invert_y) == true
 	fov = _num(cfg.get_value("view", "fov", fov), fov)
 	volume = _num(cfg.get_value("sound", "volume", volume), volume)
+	music = cfg.get_value("sound", "music", music) != false
+	tips_done = cfg.get_value("profile", "tips_done", tips_done) == true
+	strike_tips_done = cfg.get_value("profile", "strike_tips_done", strike_tips_done) == true
 	fullscreen = cfg.get_value("video", "fullscreen", fullscreen) == true
 	vsync = cfg.get_value("video", "vsync", vsync) != false
 	shadows = cfg.get_value("video", "shadows", shadows) != false
@@ -109,6 +118,9 @@ static func reset() -> void:
 	invert_y = false
 	fov = 75.0
 	volume = 0.8
+	music = true
+	tips_done = false
+	strike_tips_done = false
 	bindings = {}
 	fullscreen = false
 	vsync = true

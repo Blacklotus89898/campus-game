@@ -29,6 +29,26 @@ var sfx := Sfx.new()
 var marker := Label.new()
 var marker_left := 0.0
 var feed := Label.new()
+# First-game tips: one at a time at the bottom of the screen, then never again (Settings.tips_done).
+const TIPS: Array[String] = [
+	"WASD to move, mouse to look, Space to jump, Shift to run",
+	"Left click shoots. Hold right click to aim: closer view, tighter shots",
+	"E gets in or out of a car. Shift while driving drifts",
+	"Tab shows the scores, N the big map, Enter opens chat",
+	"Esc opens the menu: settings, keys and leaving",
+]
+const STRIKE_TIPS: Array[String] = [
+	"Strike: Blue and Orange take turns attacking. First to 7 rounds wins",
+	"In the warm-up, buy with 1-5: weapons, a smoke or a flash",
+	"Attackers: one of you carries the bomb. Hold F on a yellow site to plant it",
+	"Defenders: hold F at a planted bomb to defuse it. Q builds a wall, G throws",
+	"V opens the quick radio. Teammates show on the map; enemies do not",
+]
+const TIP_TIME := 7.0
+var tip := Label.new()
+var tips: Array[String] = []
+var tip_left := 0.0
+var _strike_tips_queued := false
 var feed_lines: Array[String] = []
 var feed_left := 0.0
 var _last_beep := 0.0
@@ -51,6 +71,7 @@ var radio_label := Label.new()
 var radio_open := false
 var _radio_block := 0.0
 var _last_bomb := 0
+var _last_carrier := 0
 var bomb_mark := MeshInstance3D.new()
 var _using := false
 var banner := Label.new()
@@ -67,6 +88,7 @@ var pause_open := false
 
 func _ready() -> void:
 	add_child(world)
+	queue_tips.call_deferred()
 	world.build()
 	_make_sites()
 	player.color = Palette.COLORS[Palette.clamp_index(local_color)]
@@ -182,6 +204,15 @@ func _add_light_and_hud() -> void:
 	crosshair.add_theme_font_size_override("font_size", 30)
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	hud.add_child(crosshair)
+	tip.add_theme_font_size_override("font_size", 22)
+	tip.add_theme_color_override("font_color", Color(1, 0.95, 0.6))
+	tip.add_theme_color_override("font_outline_color", Color.BLACK)
+	tip.add_theme_constant_override("outline_size", 6)
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tip.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	tip.position.y -= 150
+	tip.visible = false
+	hud.add_child(tip)
 	hopper_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
 	hud.add_child(hopper_label)
 	roster.position = Vector2(12, 52)
@@ -192,6 +223,7 @@ func _add_light_and_hud() -> void:
 	pause_panel.visible = false
 	pause_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	pause_panel.changed.connect(func():
+		sfx.set_music(Settings.music)
 		camera.fov = Settings.fov
 		sun.shadow_enabled = Settings.shadows)
 	pause_panel.closed.connect(resume)
@@ -234,6 +266,12 @@ func minimap_blips() -> Array:
 			out.append({pos = Vector2(p.global_position.x, p.global_position.z), color = p.own_color})
 	if strike and s.bomb == Strike.PLANTED:
 		out.append({pos = Vector2(s.bomb_pos.x, s.bomb_pos.z), kind = "square", size = 5.0, color = Color(1, 0.1, 0.1)})
+	elif strike and s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE and s.teams.get(me, -1) == s.attacker_team():
+		# Attackers always know where their bomb is: with a teammate or on the ground.
+		var at := s.bomb_pos
+		if s.carrier != 0 and player_of(s.carrier) != null:
+			at = player_of(s.carrier).global_position
+		out.append({pos = Vector2(at.x, at.z), kind = "square", size = 4.0, color = Color(1, 0.3, 0.1) if s.carrier == 0 else Color(1, 0.8, 0.2)})
 	var eye: Node3D = local_car if local_car != null else player
 	out.append({pos = Vector2(eye.global_position.x, eye.global_position.z), kind = "me", yaw = camera.yaw, color = Color.WHITE})
 	return out
@@ -265,6 +303,9 @@ func try_throw() -> void:
 func show_throw(_sender: int, kind: int, points: Array) -> void:
 	if points.is_empty():
 		return
+	var thrower := player_of(_sender)
+	if thrower != null:
+		sfx.play("throw", Sfx.volume_for(player.global_position.distance_to(thrower.global_position)))
 	var ball := MeshInstance3D.new()
 	var mesh := SphereMesh.new()
 	mesh.radius = 0.15
@@ -606,6 +647,7 @@ func on_round(fresh: bool) -> void:
 # New Strike state arrived from the host.
 func on_strike(fresh: bool) -> void:
 	var s := net.strike
+	queue_strike_tips()
 	if fresh:
 		on_round(true)
 	var me := multiplayer.get_unique_id()
@@ -628,8 +670,15 @@ func on_strike(fresh: bool) -> void:
 			p.collider.set_deferred("disabled", not alive)
 	if hopper.weapon != _my_weapon():
 		hopper = Paint.Hopper.new(_my_weapon())
-	bomb_mark.visible = s.bomb == Strike.PLANTED
+	# Planted, or lying where its carrier fell (anyone can see a dropped bomb).
+	bomb_mark.visible = s.bomb == Strike.PLANTED or (s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE and s.carrier == 0)
 	bomb_mark.position = s.bomb_pos + Vector3.UP * 0.3
+	if s.carrier != _last_carrier:
+		if s.carrier == multiplayer.get_unique_id() and s.phase == Strike.LIVE:
+			sfx.play("pickup")
+		elif _last_carrier != 0 and s.carrier == 0 and s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE and s.teams.get(multiplayer.get_unique_id(), -1) == s.attacker_team():
+			add_feed("The bomb was dropped: walk over it to pick it up", false)
+		_last_carrier = s.carrier
 
 # Who an eliminated player watches: living teammates first, then anyone alive. Click to switch.
 func _spectate_target(s: Strike) -> Node3D:
@@ -693,7 +742,15 @@ func strike_status_text() -> String:
 	if s.bomb == Strike.PLANTED:
 		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
 	elif s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE:
-		line += "\n" + ("hold F on a yellow site to plant the bomb" if role == "ATTACK" else "stop them planting at A or B")
+		var bomb_line := "stop them planting at A or B"
+		if role == "ATTACK":
+			if s.carrier == me:
+				bomb_line = "YOU HAVE THE BOMB: hold F on a yellow site to plant it"
+			elif s.carrier == 0:
+				bomb_line = "the bomb is on the ground: pick it up (orange square on the map)"
+			else:
+				bomb_line = "%s has the bomb: cover them to a site" % net.names.get(s.carrier, "A teammate")
+		line += "\n" + bomb_line
 	if s.progress > 0.0:
 		line += "   %d%%" % int(s.progress * 100.0)
 	return line
@@ -709,7 +766,20 @@ func strike_scoreboard_text() -> String:
 				ids.append(id)
 		ids.sort_custom(func(a, b): return net.scores.get(a, 0) > net.scores.get(b, 0) or (net.scores.get(a, 0) == net.scores.get(b, 0) and a < b))
 		for id in ids:
-			out.append("  %s   kills %d%s" % [net.names.get(id, "You"), net.scores.get(id, 0), "" if s.is_alive(id) else "  (out)"])
+			var st: Array = s.stats.get(id, [0, 0, 0, 0])
+			var extra := ""
+			if st[2] > 0:
+				extra += "  plants %d" % st[2]
+			if st[3] > 0:
+				extra += "  defuses %d" % st[3]
+			out.append("  %s   %d / %d%s%s" % [net.names.get(id, "You"), st[0], st[1], extra, "" if s.is_alive(id) or s.phase != Strike.LIVE else "  (out)"])
+	out.append("(kills / deaths)")
+	if s.match_over:
+		var best := s.mvp()
+		if best != 0:
+			var st: Array = s.stats[best]
+			out.push_front("MVP: %s  (%d kills, %d plants, %d defuses)\n" % [net.names.get(best, "You"), st[0], st[2], st[3]])
+		out.push_front("MATCH OVER: %s %d - %d %s" % [Strike.TEAM_NAMES[0], s.wins[0], s.wins[1], Strike.TEAM_NAMES[1]])
 	return "\n".join(out)
 
 func banner_text() -> String:
@@ -743,8 +813,46 @@ func _roster_lines() -> Array:
 func try_fire() -> bool:
 	if local_car != null or not player.can_shoot() or not hopper.try_fire(NetSession.now()):
 		return false
-	net.request_fire(camera.global_position, -camera.global_transform.basis.z)
+	net.request_fire(camera.global_position, -camera.global_transform.basis.z, camera.aiming)
+	# Recoil: the view kicks up a little (less when aiming).
+	camera.pitch = clampf(camera.pitch - RECOIL * (0.5 if camera.aiming else 1.0), FollowCamera.MIN_PITCH, FollowCamera.MAX_PITCH)
+	camera.yaw += randf_range(-RECOIL, RECOIL) * 0.4
 	return true
+
+const RECOIL := 0.012
+const STEP_WALK := 0.45 # seconds between footsteps
+const STEP_RUN := 0.3
+var _step_left: Dictionary = {} # id -> seconds to the next footstep
+var _last_pos: Dictionary = {} # id -> position last frame, for footsteps of others
+var _skid_left := 0.0
+
+# Footsteps (yours and others nearby: you can hear people coming), engine and skid sounds.
+func _tick_sounds(delta: float) -> void:
+	var all: Dictionary = remotes.duplicate()
+	all[multiplayer.get_unique_id()] = player
+	for id in all:
+		var p: Player = all[id]
+		var was: Vector3 = _last_pos.get(id, p.global_position)
+		_last_pos[id] = p.global_position
+		var speed := Vector2(p.global_position.x - was.x, p.global_position.z - was.z).length() / maxf(delta, 0.001)
+		if not p.visible or speed < 2.0 or speed > 20.0 or (p == player and not p.is_on_floor()):
+			_step_left[id] = 0.0
+			continue
+		_step_left[id] = _step_left.get(id, 0.0) - delta
+		if _step_left[id] <= 0.0:
+			_step_left[id] = STEP_RUN if speed > Player.WALK + 1.0 else STEP_WALK
+			var far := 0.0 if p == player else player.global_position.distance_to(p.global_position)
+			if far < 35.0:
+				sfx.play("step", -10.0 + Sfx.volume_for(far) * 1.5)
+	for id in _last_pos.keys():
+		if not all.has(id):
+			_last_pos.erase(id)
+			_step_left.erase(id)
+	sfx.set_engine(local_car.speed if local_car != null else 0.0, local_car != null)
+	_skid_left = maxf(_skid_left - delta, 0.0)
+	if local_car != null and not Chat.typing and Input.is_action_pressed("run") and local_car.speed >= Car.DRIFT_MIN_SPEED and _skid_left == 0.0:
+		_skid_left = 0.28
+		sfx.play("skid", -8.0)
 
 func player_of(id: int) -> Player:
 	return player if id == multiplayer.get_unique_id() else remotes.get(id)
@@ -771,6 +879,37 @@ func show_shot(shooter: int, to: Vector3, color: Color) -> void:
 	tracer.global_position = (from + to) / 2
 	tracer.look_at(to, Vector3.UP if absf((to - from).normalized().y) < 0.99 else Vector3.RIGHT)
 	get_tree().create_timer(0.08).timeout.connect(tracer.queue_free)
+	# Muzzle flash: a short bright ball in front of the shooter.
+	var muzzle := _glow_ball(0.18, Color(1.0, 0.85, 0.3))
+	add_child(muzzle)
+	muzzle.global_position = from + (to - from).normalized() * 0.6
+	get_tree().create_timer(0.05).timeout.connect(muzzle.queue_free)
+
+func _glow_ball(radius: float, color: Color) -> MeshInstance3D:
+	var ball := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	mesh.radial_segments = 8
+	mesh.rings = 4
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh.material = material
+	ball.mesh = mesh
+	return ball
+
+# A paint burst where a player was hit: a few blobs fly out and fade.
+func add_puff(at: Vector3, color: Color) -> void:
+	for i in 6:
+		var blob := _glow_ball(0.09, color)
+		add_child(blob)
+		blob.global_position = at
+		var out := Vector3(randf_range(-1, 1), randf_range(0.2, 1.2), randf_range(-1, 1)).normalized() * randf_range(0.5, 1.1)
+		var tween := blob.create_tween()
+		tween.tween_property(blob, "global_position", at + out, 0.25)
+		tween.parallel().tween_property(blob, "scale", Vector3.ONE * 0.2, 0.25)
+		tween.tween_callback(blob.queue_free)
 
 func add_splat(pos: Vector3, normal: Vector3, color: Color) -> void:
 	var disc := MeshInstance3D.new()
@@ -886,6 +1025,40 @@ func notify(text: String) -> void:
 	toast.text = text
 	toast_left = 5.0
 
+# Queue the tips this player has not seen yet. Called once the game knows its mode.
+func queue_tips() -> void:
+	tips.clear()
+	if not Settings.tips_done:
+		tips.append_array(TIPS)
+	tip_left = 1.5 # a moment before the first one
+
+# Strike tips come once the game knows it is a Strike match (clients learn it from the host).
+func queue_strike_tips() -> void:
+	if _strike_tips_queued or Settings.strike_tips_done:
+		return
+	_strike_tips_queued = true
+	tips.append_array(STRIKE_TIPS)
+	if not tip.visible:
+		tip_left = minf(tip_left, 1.5)
+
+func _tick_tips(delta: float) -> void:
+	if tips.is_empty() and not tip.visible:
+		return
+	tip_left -= delta
+	if tip_left > 0.0:
+		return
+	if tips.is_empty():
+		tip.visible = false
+		Settings.tips_done = true
+		if net.strike_mode:
+			Settings.strike_tips_done = true
+		Settings.save()
+		return
+	var text: String = tips.pop_front()
+	tip.text = text if tips.is_empty() else "%s   (%d more)" % [text, tips.size()]
+	tip.visible = true
+	tip_left = TIP_TIME
+
 func _physics_process(delta: float) -> void:
 	marker_left = maxf(marker_left - delta, 0.0)
 	marker.visible = marker_left > 0.0
@@ -915,6 +1088,11 @@ func _physics_process(delta: float) -> void:
 	toast_left = maxf(toast_left - delta, 0.0)
 	toast.visible = toast_left > 0.0
 	player.view_yaw = camera.yaw
+	var aim_now := not Chat.typing and not pause_open and local_car == null and player.active and Input.is_action_pressed("aim")
+	camera.aiming = aim_now
+	player.aiming = aim_now
+	crosshair.text = "·" if aim_now else "+"
+	_tick_sounds(delta)
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
 	roster.text = net.status() + ("\n" + "\n".join(_roster_lines()) if not net.names.is_empty() else "")
 	if net.strike_mode:
@@ -950,6 +1128,7 @@ func _physics_process(delta: float) -> void:
 		scoreboard.text = "SCOREBOARD\n" + (strike_scoreboard_text() if net.strike_mode else scoreboard_text())
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
 	_tick_effects(delta)
+	_tick_tips(delta)
 	_keep_in_area()
 	hopper_label.text = "Ammo: " + "|".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
 	if Input.is_action_just_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:

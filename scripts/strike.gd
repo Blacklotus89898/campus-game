@@ -32,6 +32,7 @@ const LOSS_BONUS := 1900
 const KILL_BONUS := 300
 const MAX_MONEY := 9000
 const HEAL := 50
+const PICKUP_RANGE := 2.0
 const NO_UTILITY := 0
 const SMOKE := 1
 const FLASH := 2
@@ -56,7 +57,9 @@ var small := false # play only inside the small area around the bomb sites
 var bomb := NO_BOMB
 var bomb_left := 0.0
 var bomb_site := -1
-var bomb_pos := Vector3.ZERO
+var bomb_pos := Vector3.ZERO # before the plant: where the carrier is, or where it was dropped
+var stats: Dictionary = {} # id -> [kills, deaths, plants, defuses], for the whole match
+var carrier := 0 # attacker holding the bomb; 0: on the ground (or no round)
 var progress := 0.0 # plant or defuse progress, 0..1
 var message := ""
 var last_winner := -1
@@ -121,6 +124,9 @@ static func _clear(p: Vector2, outlines: Array, clearance: float) -> bool:
 	return true
 
 func remove_player(id: int) -> void:
+	stats.erase(id)
+	if carrier == id:
+		carrier = 0
 	utility.erase(id)
 	money.erase(id)
 	weapon.erase(id)
@@ -153,6 +159,7 @@ func start_round() -> void:
 	bomb = NO_BOMB
 	bomb_left = 0.0
 	bomb_site = -1
+	carrier = 0
 	progress = 0.0
 	phase = WARMUP
 	left = warmup_time
@@ -170,7 +177,31 @@ func damage(shooter: int, victim: int, amount := DAMAGE) -> bool:
 	if phase != LIVE or not is_alive(victim) or not is_alive(shooter) or teams.get(shooter, -1) == teams.get(victim, -2):
 		return false
 	hp[victim] = maxi(hp[victim] - amount, 0)
+	if hp[victim] == 0:
+		_stat(shooter, 0)
+		_stat(victim, 1)
 	return hp[victim] == 0
+
+func _stat(id: int, what: int) -> void:
+	if not stats.has(id):
+		stats[id] = [0, 0, 0, 0]
+	stats[id][what] += 1
+
+# Most valuable player: kills count 2, plants and defuses 3, deaths take 1 off. 0 if nobody did anything.
+func mvp() -> int:
+	var best := 0
+	var best_score := 0
+	var ids := stats.keys()
+	ids.sort()
+	for id in ids:
+		if not teams.has(id):
+			continue
+		var st: Array = stats[id]
+		var score: int = st[0] * 2 + st[2] * 3 + st[3] * 3 - st[1]
+		if score > best_score:
+			best = id
+			best_score = score
+	return best
 
 # Buy a weapon in the warm-up. The pistol is free (switch back any time).
 func buy(id: int, want: int) -> bool:
@@ -204,7 +235,7 @@ func heal(id: int, amount := HEAL) -> bool:
 	return true
 
 # planter_site: index of the bomb site an alive attacker is holding "use" in, or -1. defuser_near: an alive defender holds "use" at the bomb.
-func use(planter_site: int, defuser_near: bool, delta: float) -> void:
+func use(planter_site: int, defuser_near: bool, delta: float, defuser := 0) -> void:
 	if phase != LIVE:
 		return
 	if bomb == NO_BOMB and planter_site >= 0:
@@ -214,13 +245,37 @@ func use(planter_site: int, defuser_near: bool, delta: float) -> void:
 			bomb_left = FUSE_TIME
 			bomb_site = planter_site
 			progress = 0.0
+			if carrier != 0:
+				_stat(carrier, 2)
 	elif bomb == PLANTED and defuser_near:
 		progress += delta / DEFUSE_TIME
 		if progress >= 1.0:
 			bomb = DEFUSED
 			progress = 0.0
+			if defuser != 0:
+				_stat(defuser, 3)
 	else:
 		progress = 0.0
+
+# One attacker gets the bomb; it changes every round.
+func pick_carrier() -> int:
+	var ids: Array = []
+	for id in teams:
+		if teams[id] == attacker_team() and is_alive(id):
+			ids.append(id)
+	if ids.is_empty():
+		return 0
+	ids.sort()
+	return ids[(round_no - 1) % ids.size()]
+
+# An alive attacker walking over the dropped bomb picks it up.
+func try_pick_up(id: int, at: Vector3) -> bool:
+	if phase != LIVE or bomb != NO_BOMB or carrier != 0 or not is_alive(id) or teams.get(id, -1) != attacker_team():
+		return false
+	if Vector2(at.x - bomb_pos.x, at.z - bomb_pos.z).length() > PICKUP_RANGE or absf(at.y - bomb_pos.y) > 3.0:
+		return false
+	carrier = id
+	return true
 
 # Returns what just happened: "", "live", "round_over", "next_round" or "match_reset".
 func tick(delta: float) -> String:
@@ -233,9 +288,12 @@ func tick(delta: float) -> String:
 			if left <= 0.0:
 				phase = LIVE
 				left = live_time
+				carrier = pick_carrier()
 				return "live"
 		LIVE:
 			left = maxf(left - delta, 0.0)
+			if carrier != 0 and not is_alive(carrier):
+				carrier = 0 # dropped where the carrier fell
 			if bomb == PLANTED:
 				bomb_left -= delta
 				if bomb_left <= 0.0:
@@ -259,6 +317,7 @@ func tick(delta: float) -> String:
 						weapon[id] = Weapon.PISTOL
 						utility[id] = NO_UTILITY
 					wins = [0, 0]
+					stats = {}
 					round_no = 1
 					match_over = false
 					start_round()
@@ -283,7 +342,7 @@ func _end_round(winner: int, reason: String) -> String:
 
 func to_dict() -> Dictionary:
 	return {"phase": phase, "left": left, "round_no": round_no, "wins": wins, "teams": teams, "hp": hp, "money": money, "weapon": weapon, "utility": utility, "small": small, "bomb": bomb,
-		"bomb_left": bomb_left, "bomb_site": bomb_site, "bomb_pos": bomb_pos, "progress": progress, "message": message, "last_winner": last_winner, "match_over": match_over}
+		"bomb_left": bomb_left, "bomb_site": bomb_site, "bomb_pos": bomb_pos, "carrier": carrier, "stats": stats, "progress": progress, "message": message, "last_winner": last_winner, "match_over": match_over}
 
 func from_dict(d: Dictionary) -> void:
 	phase = d.phase
@@ -298,6 +357,8 @@ func from_dict(d: Dictionary) -> void:
 	small = d.get("small", false)
 	bomb = d.bomb
 	bomb_left = d.bomb_left
+	carrier = d.get("carrier", 0)
+	stats = d.get("stats", {}).duplicate(true)
 	bomb_site = d.bomb_site
 	bomb_pos = d.bomb_pos
 	progress = d.progress

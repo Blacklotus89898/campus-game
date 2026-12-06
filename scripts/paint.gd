@@ -14,6 +14,7 @@ const WALLS_PER_ROUND := 3
 const WALL_SIZE := Vector3(4.0, 2.5, 0.4)
 const WALL_REACH := 8.0
 const MAX_WALLS := 24
+const AIM_SPREAD := 0.5 # aiming (right mouse) halves the spread
 const LAG_COMP := 0.1 # s: the host tests a shot against where targets were this long ago
 const HISTORY_TIME := 1.0
 const WALL_SPAWN_GAP := 4.0

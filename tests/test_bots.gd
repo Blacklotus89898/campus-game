@@ -66,6 +66,7 @@ func run(t) -> void:
 	s.phase = Strike.LIVE
 	s.left = 90.0
 	s.live_time = 90.0
+	s.carrier = attackers[0] # the walker carries the bomb
 	host.net.broadcast_strike(false)
 	# Keep the host out of the way: far off and hidden.
 	host.player.global_position = Vector3(0, 0.1, 400)
@@ -94,7 +95,15 @@ func run(t) -> void:
 	s.hp[victim_id] = Strike.HP
 	await _wait(t, 3.0)
 	t.check(s.hp.get(victim_id, Strike.HP) < Strike.HP or not s.is_alive(victim_id), "a bot shoots an enemy it sees (hp %d)" % s.hp.get(victim_id, -1))
-	# A flash blinds it: no shots.
+	# A dropped bomb: an attacking bot goes and picks it up.
+	for id in defenders:
+		host.net.bots[id].teleport(Vector3(0, 0.1, 380) + Vector3(randf() * 4.0, 0, 0))
+	s.hp[victim_id] = Strike.HP
+	walker.teleport(Vector3(12, 0.1, 29))
+	s.carrier = 0
+	s.bomb_pos = Vector3(4, 0.1, 29)
+	await _wait(t, 3.0)
+	t.check(s.carrier == victim_id, "an attacking bot picks up the dropped bomb (carrier %d)" % s.carrier)
 	h.close_all()
 
 func _wait(t, seconds: float) -> void:

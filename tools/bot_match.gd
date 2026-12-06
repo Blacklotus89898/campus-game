@@ -1,0 +1,91 @@
+extends SceneTree
+# Bots only: a short Strike match on the small area, then a report of every round.
+# "$GD" --headless --path . --script res://tools/bot_match.gd -- --rounds=5 --bots=3
+# Checks the game plays out on its own: rounds end, bombs get planted, nobody stays stuck.
+
+var game: Game
+var rounds := 5
+var report: Array[String] = []
+var last_phase := -1
+var plants := 0
+var kills := 0
+var was_alive: Dictionary = {}
+var still: Dictionary = {} # bot id -> [position, seconds without moving]
+var stuck_reports := 0
+var started := 0.0
+
+func _initialize() -> void:
+	var bots := 3
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--rounds="):
+			rounds = int(arg.get_slice("=", 1))
+		elif arg.begins_with("--bots="):
+			bots = int(arg.get_slice("=", 1))
+	_start.call_deferred(bots)
+
+func _start(bots: int) -> void:
+	Settings.file = "user://bot_match_settings.cfg" # never touch the player's settings
+	game = Game.new()
+	game.name = "Game"
+	game.net.strike_mode = true
+	game.net.small_area = true
+	game.net.bot_fill = bots
+	game.net.bind_ip = "127.0.0.1"
+	root.add_child(game)
+	await process_frame
+	game.net.strike.warmup_time = 3.0
+	game.net.strike.over_time = 2.0
+	game.net.strike.live_time = 75.0
+	if game.net.host("Watcher", 17890) != OK:
+		print("could not host")
+		quit(1)
+		return
+	# The watcher does not play: off the teams, parked far away.
+	game.net.strike.remove_player(1)
+	game.net.host_fill_bots()
+	started = Time.get_ticks_msec() / 1000.0
+	physics_frame.connect(_watch)
+
+func _watch() -> void:
+	if game == null or not game.is_inside_tree():
+		return
+	var s := game.net.strike
+	game.player.global_position = Vector3(0, 0.1, 900)
+	game.player.velocity = Vector3.ZERO
+	var delta := 1.0 / Engine.physics_ticks_per_second
+	if s.phase == Strike.LIVE:
+		if s.bomb == Strike.PLANTED and last_phase != 99:
+			plants += 1
+			last_phase = 99
+		for id in game.net.bots:
+			var alive := s.is_alive(id)
+			if was_alive.get(id, true) and not alive:
+				kills += 1
+			was_alive[id] = alive
+			if not alive:
+				still.erase(id)
+				continue
+			var body: Player = game.net.bots[id].body
+			var entry: Array = still.get(id, [body.global_position, 0.0])
+			if body.global_position.distance_to(entry[0]) > 1.5:
+				entry = [body.global_position, 0.0]
+			else:
+				entry[1] += delta
+			still[id] = entry
+			if entry[1] > 12.0 and entry[1] - delta <= 12.0 and not game.net.using.get(id, false):
+				stuck_reports += 1
+				report.append("  stuck? %s at %s (%s)" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE)), "attacker" if s.teams.get(id, -1) == s.attacker_team() else "defender"])
+	elif s.phase == Strike.OVER and last_phase != Strike.OVER:
+		report.append("round %d: %s  (kills %d, bomb planted: %s, %.0f s)" % [s.round_no, s.message, kills, "yes" if plants > 0 else "no", Time.get_ticks_msec() / 1000.0 - started])
+		kills = 0
+		plants = 0
+		was_alive.clear()
+		still.clear()
+		started = Time.get_ticks_msec() / 1000.0
+		if report.filter(func(l: String): return l.begins_with("round")).size() >= rounds:
+			for line in report:
+				print(line)
+			print("stuck reports: %d" % stuck_reports)
+			quit(0)
+	if s.phase != Strike.LIVE or last_phase != 99:
+		last_phase = s.phase if not (s.phase == Strike.LIVE and last_phase == 99) else 99

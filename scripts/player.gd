@@ -91,8 +91,12 @@ func push_net(pos: Vector3, yaw: float) -> void:
 func can_shoot() -> bool:
 	return slow_left <= 0.0 and stun_left <= 0.0 and not frozen
 
+var aiming := false # moves slower while aiming
+
 func speed_factor() -> float:
-	return 1.0 if slow_left <= 0.0 else Paint.SLOW_FACTOR
+	return (1.0 if slow_left <= 0.0 else Paint.SLOW_FACTOR) * (AIM_SPEED if aiming else 1.0)
+
+const AIM_SPEED := 0.6
 
 # Hit by a paint marker of this colour.
 func hit_by(shooter_color: Color) -> void:

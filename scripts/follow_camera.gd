@@ -13,6 +13,11 @@ var yaw := 0.0
 var pitch := 0.45
 var distance := 12.0
 var idle := RECENTER_DELAY
+var aiming := false # right mouse on foot: over the shoulder, closer, narrower view
+var aim := 0.0 # 0..1, eases in and out
+const AIM_DISTANCE := 2.8
+const AIM_SHOULDER := 0.9
+const AIM_ZOOM := 18.0 # degrees less field of view
 
 static func offset(at_yaw: float, at_pitch: float, dist: float) -> Vector3:
 	return Vector3(0, sin(at_pitch), cos(at_pitch)).rotated(Vector3.UP, at_yaw) * dist
@@ -46,14 +51,17 @@ func _physics_process(delta: float) -> void:
 	if target == null:
 		return
 	idle += delta
+	aim = move_toward(aim, 1.0 if aiming else 0.0, delta * 6.0)
+	fov = Settings.fov - AIM_ZOOM * aim
 	# Swing back behind a moving car once the mouse has been still.
 	if target is Car and idle >= RECENTER_DELAY and absf(target.speed) > 0.5:
 		yaw = lerp_angle(yaw, target.rotation.y, 1.0 - exp(-3.0 * delta))
 	snap()
 
 func snap() -> void:
-	var focus := target.global_position + Vector3.UP * 1.5
-	var wanted := focus + offset(yaw, pitch, distance)
+	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var focus := target.global_position + Vector3.UP * 1.5 + right * AIM_SHOULDER * aim
+	var wanted := focus + offset(yaw, pitch, lerpf(distance, AIM_DISTANCE, aim))
 	# Pull in when a building is between the target and the camera.
 	var query := PhysicsRayQueryParameters3D.create(focus, wanted)
 	if target is CollisionObject3D:

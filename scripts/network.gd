@@ -518,6 +518,7 @@ func _tick_strike(delta: float) -> void:
 	host_strike_use(delta)
 	if strike.phase == Strike.LIVE:
 		host_check_packs(delta)
+		host_track_bomb()
 	var event := strike.tick(delta)
 	if event == "next_round" or event == "match_reset":
 		if event == "match_reset":
@@ -538,25 +539,44 @@ func host_eject_dead() -> void:
 		if d != 0 and strike_mode and not strike.is_alive(d):
 			set_driver(i, 0)
 
+# Host: the bomb follows its carrier; a dropped one is picked up by the next attacker over it.
+func host_track_bomb() -> void:
+	if strike.bomb != Strike.NO_BOMB:
+		return
+	if strike.carrier != 0 and strike.is_alive(strike.carrier):
+		var at := _pos_of(strike.carrier)
+		if at.is_finite():
+			strike.bomb_pos = at
+		return
+	var was := strike.carrier
+	if was != 0:
+		return # strike.tick drops it this frame
+	for id in strike.teams:
+		if strike.try_pick_up(id, _pos_of(id)):
+			broadcast_strike(false)
+			return
+
 func host_strike_use(delta: float) -> void:
 	if strike.phase != Strike.LIVE:
 		return
 	var site := -1
 	var defusing := false
+	var defuser := 0
 	for id in using:
 		if not using[id] or not strike.is_alive(id) or not _on_foot(id):
 			continue
 		var where := _pos_of(id)
 		var flat := Vector2(where.x, where.z)
-		if strike.teams.get(id, -1) == strike.attacker_team() and strike.bomb == Strike.NO_BOMB:
+		if id == strike.carrier and strike.bomb == Strike.NO_BOMB:
 			for i in game.sites.size():
 				if flat.distance_to(Vector2(game.sites[i].x, game.sites[i].z)) <= Strike.SITE_RADIUS:
 					site = i
 		elif strike.teams.get(id, -1) == strike.defender_team() and strike.bomb == Strike.PLANTED:
 			if flat.distance_to(Vector2(strike.bomb_pos.x, strike.bomb_pos.z)) <= Strike.DEFUSE_RANGE:
 				defusing = true
+				defuser = id
 	var before := strike.bomb
-	strike.use(site, defusing, delta)
+	strike.use(site, defusing, delta, defuser)
 	if before == Strike.NO_BOMB and strike.bomb == Strike.PLANTED:
 		strike.bomb_pos = game.sites[strike.bomb_site]
 	if before != strike.bomb:
@@ -847,16 +867,16 @@ func apply_wall(pos: Vector3, yaw: float) -> void:
 static func now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
-func request_fire(from: Vector3, dir: Vector3) -> void:
+func request_fire(from: Vector3, dir: Vector3, aiming := false) -> void:
 	if multiplayer.is_server():
-		host_fire(1, from, dir)
+		host_fire(1, from, dir, now(), aiming)
 	elif is_online():
-		_rpc_fire.rpc_id(1, from, dir)
+		_rpc_fire.rpc_id(1, from, dir, aiming)
 
 @rpc("any_peer", "reliable")
-func _rpc_fire(from: Vector3, dir: Vector3) -> void:
+func _rpc_fire(from: Vector3, dir: Vector3, aiming: bool) -> void:
 	if multiplayer.is_server():
-		host_fire(multiplayer.get_remote_sender_id(), from, dir)
+		host_fire(multiplayer.get_remote_sender_id(), from, dir, now(), aiming)
 
 # Host: remember where every player was for the last second.
 func record_history(at: float) -> void:
@@ -889,7 +909,7 @@ func pos_at(id: int, t: float, fallback: Vector3) -> Vector3:
 	return list[list.size() - 1][1]
 
 # The host decides everything. Returns true if the shot was fired.
-func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
+func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := false) -> bool:
 	if strike_mode:
 		if strike.phase != Strike.LIVE or not strike.is_alive(sender):
 			return false
@@ -913,7 +933,8 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 	if not hoppers[sender].try_fire(at):
 		return false
 	var moving := pos_at(sender, at, where).distance_to(pos_at(sender, at - 0.25, where)) > 1.0
-	var spread: float = def.spread + (def.move_spread if moving else 0.0)
+	var spread: float = (def.spread + (def.move_spread if moving else 0.0)) * (Paint.AIM_SPREAD if aiming else 1.0)
+	var eye := where + Vector3.UP * 1.4
 	# Lag compensation: put the other players where the shooter saw them, shoot every pellet, put them back.
 	var moved := {}
 	for id in history:
@@ -930,6 +951,13 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 		var query := PhysicsRayQueryParameters3D.create(from, from + pellet_dir * Paint.RANGE)
 		query.exclude = [shooter.get_rid()]
 		var hit := space.intersect_ray(query)
+		# The camera is behind the player: it must not shoot round corners the player cannot see past.
+		var aim_at: Vector3 = hit.position if not hit.is_empty() else query.to
+		var eye_query := PhysicsRayQueryParameters3D.create(eye, aim_at)
+		eye_query.exclude = [shooter.get_rid()]
+		var eye_hit := space.intersect_ray(eye_query)
+		if not eye_hit.is_empty() and eye_hit.position.distance_to(aim_at) > 0.3 and (hit.is_empty() or eye_hit.collider != hit.collider):
+			hit = eye_hit
 		var to: Vector3 = hit.position if not hit.is_empty() else query.to
 		var normal: Vector3 = hit.normal if not hit.is_empty() else Vector3.UP
 		var victim := 0
@@ -977,6 +1005,7 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 	game.on_shot_heard(shooter, victim)
 	game.show_shot(shooter, to, Paint.TRACER_COLOR)
 	if victim != 0:
+		game.add_puff(to, Paint.HIT_COLOR)
 		var target := game.player_of(victim)
 		if target != null and not strike_mode:
 			target.hit_by(Paint.HIT_COLOR)
