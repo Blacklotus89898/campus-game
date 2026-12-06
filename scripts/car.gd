@@ -13,6 +13,11 @@ const SIZE := Vector3(2.0, 1.2, 4.0)
 var speed := 0.0
 var driven := false
 var model := Node3D.new()
+var driver := 0 # peer id of the driver, 0 when parked
+var puppet := false
+var net_pos := Vector3.ZERO
+var net_yaw := 0.0
+var net_speed := 0.0
 
 static func next_speed(current: float, throttle: float, braking: bool, delta: float) -> float:
 	if braking:
@@ -29,6 +34,8 @@ func _ready() -> void:
 	floor_stop_on_slope = false
 	floor_snap_length = 0.5
 	add_child(model)
+	net_pos = position
+	net_yaw = rotation.y
 	var body := World.make_mesh(Vector3(2.0, 0.7, 4.0), Color(0.15, 0.3, 0.8))
 	body.position.y = 0.55
 	model.add_child(body)
@@ -37,7 +44,11 @@ func _ready() -> void:
 	model.add_child(cabin)
 
 func _physics_process(delta: float) -> void:
-	if driven:
+	if puppet:
+		global_position = global_position.lerp(net_pos, 0.35)
+		rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
+		speed = net_speed
+	elif driven:
 		step(Input.get_axis("back", "forward"), Input.get_axis("right", "left"), Input.is_action_pressed("brake"), delta)
 	else:
 		step(0.0, 0.0, true, delta)

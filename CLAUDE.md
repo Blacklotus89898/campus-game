@@ -12,3 +12,11 @@ GD="C:/Users/songy/AppData/Local/Microsoft/WinGet/Packages/GodotEngine.GodotEngi
 Tests drive controllers through `step()`; turn off the node's own physics processing first.
 
 Map: `python -I tools/osm_to_campus.py data/osm_raw.json data/campus.json`. Do not copy OSM names into the game (many contain the real university name). Terrain is `World.height`.
+
+## Multiplayer (milestone 3)
+- `Main` (main.tscn) = menu: Host / Join / Solo. `Game` is the world; tests build `Game` directly.
+- Every `@rpc` is in `scripts/network.gd` (`NetSession`, node `Game/Net`). Host owns roster and car drivers; clients send state to the host at 20 Hz; the host sends snapshots. Client joins by `hello`, then gets a snapshot.
+- Host logic is plain functions with `sender` as an argument (`host_enter`, `host_exit`, `handle_state`); never trust ids from RPC arguments.
+- Remote players and non-driven cars are puppets (`puppet`, `net_pos`, `net_yaw`). Always use the node's own `multiplayer`, not `get_tree().get_multiplayer()`.
+- Tests run several peers in one process: `tests/net_harness.gd` (SubViewport per peer with its own world and `set_multiplayer`). Ports 17777+ on 127.0.0.1.
+- Next: milestone 4 (paintball + ramming), see docs/superpowers/specs/2026-12-05-milestone-3-4-design.md. Host decides every hit and point.

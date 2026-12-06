@@ -7,6 +7,11 @@ const GRAVITY := 20.0
 const HEIGHT := 1.8
 
 var active := true
+var puppet := false
+var net_pos := Vector3.ZERO
+var net_yaw := 0.0
+var color := Color(0.85, 0.15, 0.15)
+var display_name := ""
 var view_yaw := 0.0
 var collider := CollisionShape3D.new()
 
@@ -27,19 +32,36 @@ func _ready() -> void:
 	mesh.radius = 0.4
 	mesh.height = HEIGHT
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.85, 0.15, 0.15)
+	material.albedo_color = color
 	mesh.material = material
 	var body := MeshInstance3D.new()
 	body.mesh = mesh
 	body.position.y = HEIGHT / 2
 	add_child(body)
+	var visor := World.make_mesh(Vector3(0.5, 0.2, 0.3), Color(0.1, 0.1, 0.12))
+	visor.position = Vector3(0, HEIGHT * 0.8, -0.4)
+	add_child(visor)
+	if display_name != "":
+		var tag := Label3D.new()
+		tag.text = display_name
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.no_depth_test = true
+		tag.pixel_size = 0.006
+		tag.position.y = HEIGHT + 0.5
+		add_child(tag)
+	net_pos = position
 
 func _physics_process(delta: float) -> void:
-	if active:
+	if puppet:
+		global_position = global_position.lerp(net_pos, 0.35)
+		rotation.y = lerp_angle(rotation.y, net_yaw, 0.35)
+	elif active:
 		step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta)
 
 func step(input: Vector2, running: bool, delta: float) -> void:
 	var planar := planar_velocity(input, running, view_yaw)
+	if planar.length() > 0.1:
+		rotation.y = lerp_angle(rotation.y, atan2(-planar.x, -planar.z), 0.3)
 	velocity.x = planar.x
 	velocity.z = planar.z
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
