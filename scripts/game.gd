@@ -41,6 +41,7 @@ var wall_nodes: Array[StaticBody3D] = []
 var building_outlines: Array = []
 var pack_spots: Array[Vector3] = []
 var pack_nodes: Array[MeshInstance3D] = []
+var cover_plan: Array = []
 var bomb_mark := MeshInstance3D.new()
 var _using := false
 var banner := Label.new()
@@ -230,6 +231,22 @@ func _make_sites() -> void:
 		pack.visible = false
 		add_child(pack)
 		pack_nodes.append(pack)
+
+	_make_cover(outlines)
+
+# Cover props for the Strike fights (also nice to drive around in free-for-all).
+func _make_cover(outlines: Array) -> void:
+	var spawns: Array = defender_spots.duplicate()
+	for i in 12:
+		spawns.append(start_spot(i))
+	cover_plan = Cover.plan(sites, spawns, pack_spots, outlines)
+	for c in cover_plan:
+		var def: Dictionary = Cover.KINDS[c.kind]
+		var size: Vector3 = def.size
+		var ground := World.height(c.pos.x, c.pos.y)
+		var block := World.make_block("Cover" + str(c.kind).capitalize(), Vector3(c.pos.x, ground + size.y / 2.0, c.pos.y), size, def.color)
+		block.rotation.y = c.yaw
+		add_child(block)
 
 func show_packs(flags: Array) -> void:
 	for i in pack_nodes.size():
