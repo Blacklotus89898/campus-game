@@ -38,6 +38,7 @@ var local_team := -1 # menu preference: -1 auto, 0 blue, 1 orange
 var sites: Array[Vector3] = []
 var defender_spots: Array[Vector3] = []
 var wall_nodes: Array[StaticBody3D] = []
+var building_outlines: Array = []
 var bomb_mark := MeshInstance3D.new()
 var _using := false
 var banner := Label.new()
@@ -163,6 +164,7 @@ func _make_sites() -> void:
 	var outlines: Array = []
 	for e in data.buildings:
 		outlines.append(World.points(e.pts))
+	building_outlines = outlines
 	for kind in ["library_low", "museum"]:
 		for e in data.buildings:
 			if e.kind != kind:
@@ -218,6 +220,28 @@ func team_spawn(s: Strike, id: int) -> Vector3:
 	if s.teams[id] == s.attacker_team():
 		return start_spot(index)
 	return defender_spots[index % defender_spots.size()]
+
+# True if a wall may not go here: in or beside a building, on a bomb site or spawn, or on a player.
+func wall_blocked(pos: Vector3) -> bool:
+	var flat := Vector2(pos.x, pos.z)
+	if not Strike._clear(flat, building_outlines, Paint.WALL_BUILDING_GAP):
+		return true
+	if net.strike_mode:
+		for s in sites:
+			if flat.distance_to(Vector2(s.x, s.z)) < Strike.SITE_RADIUS:
+				return true
+		var spawns: Array = defender_spots.duplicate()
+		for i in 12:
+			spawns.append(start_spot(i))
+		for spawn: Vector3 in spawns:
+			if flat.distance_to(Vector2(spawn.x, spawn.z)) < Paint.WALL_SPAWN_GAP:
+				return true
+	var all: Array = [player]
+	all.append_array(remotes.values())
+	for p: Player in all:
+		if p.visible and flat.distance_to(Vector2(p.global_position.x, p.global_position.z)) < Paint.WALL_PLAYER_GAP:
+			return true
+	return false
 
 func add_wall(pos: Vector3, yaw: float) -> void:
 	var wall := World.make_block("Wall", pos, Paint.WALL_SIZE, Color(0.55, 0.5, 0.45))

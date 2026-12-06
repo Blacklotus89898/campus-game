@@ -26,6 +26,7 @@ var using: Dictionary = {} # host: id -> holding the use key
 var walls: Array = [] # [pos, yaw] of every wall in the world
 var wall_counts: Dictionary = {} # host: id -> walls placed this round
 var _strike_sync := 0.0
+var history: Dictionary = {} # host: id -> [[time, position], ...] for lag compensation
 var _resync := 0.0
 var ready_peers: Array[int] = []
 var states: Dictionary = {} # host: id -> [pos, yaw, car idx, speed]
@@ -118,6 +119,8 @@ func status() -> String:
 	return "Connected to host: %d player(s)" % names.size()
 
 func _physics_process(delta: float) -> void:
+	if multiplayer.is_server():
+		record_history(now())
 	_tick_round(delta)
 	var peer := multiplayer.multiplayer_peer
 	if peer is ENetMultiplayerPeer and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
@@ -347,13 +350,20 @@ func _tick_strike(delta: float) -> void:
 		if _strike_sync >= (0.25 if busy else 1.0):
 			broadcast_strike(false)
 
+# Host: nobody who is out of the round keeps driving.
+func host_eject_dead() -> void:
+	for i in game.cars.size():
+		var d: int = game.cars[i].driver
+		if d != 0 and strike_mode and not strike.is_alive(d):
+			set_driver(i, 0)
+
 func host_strike_use(delta: float) -> void:
 	if strike.phase != Strike.LIVE:
 		return
 	var site := -1
 	var defusing := false
 	for id in using:
-		if not using[id] or not strike.is_alive(id):
+		if not using[id] or not strike.is_alive(id) or not _on_foot(id):
 			continue
 		var where := _pos_of(id)
 		var flat := Vector2(where.x, where.z)
@@ -383,6 +393,9 @@ func host_strike_respawn() -> void:
 	walls.clear()
 	wall_counts.clear()
 	hoppers.clear()
+	for i in game.cars.size():
+		if game.cars[i].driver != 0:
+			set_driver(i, 0)
 	for id in strike.teams:
 		var spot := game.team_spawn(strike, id)
 		if id == multiplayer.get_unique_id():
@@ -459,6 +472,8 @@ func host_wall(sender: int, pos: Vector3, yaw: float) -> bool:
 		return false
 	if wall_counts.get(sender, 0) >= Paint.WALLS_PER_ROUND:
 		return false
+	if game.wall_blocked(pos):
+		return false
 	wall_counts[sender] = wall_counts.get(sender, 0) + 1
 	for id in ready_peers:
 		_rpc_wall.rpc_id(id, pos, yaw)
@@ -491,6 +506,36 @@ func _rpc_fire(from: Vector3, dir: Vector3) -> void:
 	if multiplayer.is_server():
 		host_fire(multiplayer.get_remote_sender_id(), from, dir)
 
+# Host: remember where every player was for the last second.
+func record_history(at: float) -> void:
+	var all: Array = [1]
+	all.append_array(game.remotes.keys())
+	for id in all:
+		var body := game.player_of(id)
+		if body == null:
+			continue
+		var list: Array = history.get_or_add(id, [])
+		list.append([at, body.global_position])
+		while list.size() > 2 and at - list[0][0] > Paint.HISTORY_TIME:
+			list.pop_front()
+	for id in history.keys():
+		if not all.has(id):
+			history.erase(id)
+
+# Where `id` was at time `t`. Falls back to the first or last sample.
+func pos_at(id: int, t: float, fallback: Vector3) -> Vector3:
+	var list: Array = history.get(id, [])
+	if list.is_empty():
+		return fallback
+	if t <= list[0][0]:
+		return list[0][1]
+	for i in range(1, list.size()):
+		if t <= list[i][0]:
+			var span: float = list[i][0] - list[i - 1][0]
+			var k: float = 0.0 if span <= 0.0 else (t - list[i - 1][0]) / span
+			return (list[i - 1][1] as Vector3).lerp(list[i][1], k)
+	return list[list.size() - 1][1]
+
 # The host decides everything. Returns true if the shot was fired.
 func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 	if strike_mode:
@@ -515,12 +560,25 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 		return false
 	var query := PhysicsRayQueryParameters3D.create(from, from + dir.normalized() * Paint.RANGE)
 	query.exclude = [shooter.get_rid()]
+	# Lag compensation: put the other players where the shooter saw them, shoot, put them back.
+	var moved := {}
+	if sender != 1 or not game.remotes.is_empty():
+		for id in history:
+			var body := game.player_of(id)
+			if id == sender or body == null:
+				continue
+			moved[id] = body.global_position
+			body.global_position = pos_at(id, at - Paint.LAG_COMP, body.global_position)
 	var hit := game.get_world_3d().direct_space_state.intersect_ray(query)
+	for id in moved:
+		game.player_of(id).global_position = moved[id]
 	var to: Vector3 = hit.position if not hit.is_empty() else query.to
 	var normal: Vector3 = hit.normal if not hit.is_empty() else Vector3.UP
 	var victim := 0
 	if not hit.is_empty() and hit.collider is Player:
 		victim = game.id_of(hit.collider)
+	elif strike_mode and not hit.is_empty() and hit.collider is Car:
+		victim = hit.collider.driver # a driver is exposed: bullets hit the car and hurt whoever is in it
 	var scored := false
 	if strike_mode:
 		if victim != 0:
@@ -532,6 +590,7 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now()) -> bool:
 				for id in ready_peers:
 					_rpc_kill.rpc_id(id, sender, victim)
 				apply_kill(sender, victim)
+				host_eject_dead()
 	else:
 		scored = victim != 0 and gate.try_score(victim, at)
 		if scored:

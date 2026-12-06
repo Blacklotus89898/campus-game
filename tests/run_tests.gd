@@ -20,6 +20,8 @@ func _run() -> void:
 	for file in DirAccess.get_files_at("res://tests"):
 		if not (file.begins_with("test_") and file.ends_with(".gd")):
 			continue
+		if OS.get_environment("ONLY") != "" and not file.contains(OS.get_environment("ONLY")):
+			continue
 		var script: GDScript = load("res://tests/" + file)
 		if script == null or not script.can_instantiate():
 			check(false, file + " did not load")
