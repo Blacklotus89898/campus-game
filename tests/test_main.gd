@@ -21,6 +21,12 @@ func run(t) -> void:
 	t.check(main.game != null and not main.game.net.is_online(), "solo works")
 	main.leave("Host left")
 	t.check(main.message.text == "Host left", "message shown")
+	t.check(not main.rejoin_button.visible, "no rejoin without a joined game")
+	main.last_join = ["Tester", "127.0.0.1", 17781]
+	main.leave("Host left the game")
+	t.check(main.rejoin_button.visible, "dropped from a joined game: Rejoin is offered")
+	main.leave("Wrong version: the host has 1, you have 2")
+	t.check(not main.rejoin_button.visible, "but not for a wrong version")
 	main.pick_color(99)
 	t.check(main.color_index == 0, "bad colour clamped")
 	main.free()

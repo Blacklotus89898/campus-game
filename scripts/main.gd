@@ -20,6 +20,9 @@ var small_check := CheckBox.new()
 var bots_button := OptionButton.new()
 var settings_panel := SettingsPanel.new()
 var main_box: VBoxContainer
+var rejoin_button: Button
+var last_join: Array = [] # [name, address, port] of the last game joined, for Rejoin
+var mode_button := OptionButton.new() # free modes (when Strike is off)
 var remember := true # save name/colour/address when a game starts (not for command-line test runs)
 
 func _ready() -> void:
@@ -55,7 +58,12 @@ func _ready() -> void:
 	team_button.add_item("Team: Orange")
 	team_button.item_selected.connect(func(i: int): pick_team(i - 1))
 	box.add_child(team_button)
+	for m in Party.NAMES.size():
+		mode_button.add_item("Mode: " + Party.NAMES[m], m)
+	mode_button.tooltip_text = "Free modes when Strike is off: paintball, king of the hill, tag"
+	box.add_child(mode_button)
 	strike_check.text = "Strike mode (host: teams, bomb, health)"
+	strike_check.toggled.connect(func(on: bool): mode_button.disabled = on)
 	box.add_child(strike_check)
 	small_check.text = "Small play area (Strike: around the bomb sites)"
 	box.add_child(small_check)
@@ -86,6 +94,9 @@ func _ready() -> void:
 	refresh_codes()
 	message.add_theme_color_override("font_color", Color(1, 0.7, 0.3))
 	box.add_child(message)
+	rejoin_button = _button("Rejoin the last game", rejoin)
+	rejoin_button.visible = false
+	box.add_child(rejoin_button)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.add_child(box)
@@ -131,7 +142,7 @@ func pick_color(i: int) -> void:
 	for b in color_buttons.size():
 		color_buttons[b].text = "OK" if b == color_index else ""
 
-# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --strike  --team=blue|orange  --report=seconds
+# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --strike  --team=blue|orange  --mode=hill|tag  --small  --bots=N  --report=seconds
 # --report prints the connection status after that many seconds and quits (for testing).
 func _run_command_line(args: PackedStringArray) -> void:
 	var options := {}
@@ -143,6 +154,8 @@ func _run_command_line(args: PackedStringArray) -> void:
 		strike_check.button_pressed = true
 	if options.has("small"):
 		small_check.button_pressed = true
+	if options.has("mode"):
+		mode_button.select(Party.parse(str(options.mode)))
 	if options.has("bots"):
 		bots_button.select(maxi(bots_button.get_item_index(clampi(int(options.bots), 0, 4)), 0))
 	if options.has("team"):
@@ -213,6 +226,7 @@ func start_solo() -> void:
 func start_host(player_name: String, port := NetSession.DEFAULT_PORT) -> void:
 	_begin()
 	game.net.strike_mode = strike_check.button_pressed
+	game.net.party.mode = mode_button.get_selected_id() if not strike_check.button_pressed else Party.PAINT
 	game.net.small_area = small_check.button_pressed
 	game.net.bot_fill = bots_button.get_selected_id() if strike_check.button_pressed else 0
 	var err := game.net.host(player_name, port)
@@ -224,6 +238,7 @@ func start_join(player_name: String, address: String, port := NetSession.DEFAULT
 		message.text = "Type the host's address first."
 		return
 	_begin()
+	last_join = [player_name, address.strip_edges(), port]
 	var err := game.net.join(player_name, address.strip_edges(), port)
 	if err != OK:
 		leave("Bad address")
@@ -249,7 +264,15 @@ func leave(reason := "") -> void:
 		game = null
 	menu.visible = true
 	message.text = reason
+	# Dropped out of a joined game: offer to go straight back (the host keeps your score and team for a while).
+	rejoin_button.visible = reason != "" and not last_join.is_empty() and not reason.begins_with("Wrong version")
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func rejoin() -> void:
+	if last_join.is_empty():
+		return
+	rejoin_button.visible = false
+	start_join(last_join[0], last_join[1], last_join[2])
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F10 and game != null:

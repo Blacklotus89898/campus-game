@@ -7,6 +7,7 @@ const MAX_PITCH := 1.3
 const MIN_DIST := 4.0
 const MAX_DIST := 40.0
 const RECENTER_DELAY := 1.5
+const PAD_LOOK := 900.0 # right stick fully over = this many "mouse pixels" a second
 
 var target: Node3D
 var yaw := 0.0
@@ -27,6 +28,10 @@ func look(mouse: Vector2) -> void:
 	yaw = wrapf(yaw - mouse.x * k, -PI, PI)
 	pitch = clampf(pitch + mouse.y * k * (-1.0 if Settings.invert_y else 1.0), MIN_PITCH, MAX_PITCH)
 	idle = 0.0
+
+func pad_look(stick: Vector2, delta: float) -> void:
+	if stick.length() > 0.0:
+		look(stick * PAD_LOOK * delta)
 
 func zoom(steps: float) -> void:
 	distance = clampf(distance + steps * 1.5, MIN_DIST, MAX_DIST)
@@ -51,6 +56,8 @@ func _physics_process(delta: float) -> void:
 	if target == null:
 		return
 	idle += delta
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not Chat.typing:
+		pad_look(Input.get_vector("look_left", "look_right", "look_up", "look_down"), delta)
 	aim = move_toward(aim, 1.0 if aiming else 0.0, delta * 6.0)
 	fov = Settings.fov - AIM_ZOOM * aim
 	# Swing back behind a moving car once the mouse has been still.

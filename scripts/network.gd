@@ -50,6 +50,9 @@ var version := "" # the game version (Main.VERSION); peers must match
 var verified: Array[int] = [] # host: peers whose version matched
 var last_ok: Dictionary = {} # host: id -> [time, position] of the last accepted state
 var corrections: Dictionary = {} # host: id -> times a move was refused (for logs and tests)
+const REJOIN_TIME := 180.0 # s the host remembers a player who dropped
+var departed: Dictionary = {} # host: name -> what to give back if they rejoin
+var party := Party.new() # free-mode rules: paintball, king of the hill, tag
 var check_moves := true # host: refuse impossible moves
 const MAX_FOOT_SPEED := 22.0 # m/s, with slack over running and knock-backs
 const MAX_CAR_SPEED := 40.0
@@ -261,11 +264,36 @@ func _rpc_hello(player_name: String, color: int, team: int) -> void:
 	if multiplayer.is_server():
 		host_hello(multiplayer.get_remote_sender_id(), player_name, color, team)
 
+# Host: keep a dropped player's score (and Strike side, money, weapon, stats) for REJOIN_TIME.
+func remember_departed(id: int) -> void:
+	if not names.has(id) or bots.has(id):
+		return
+	var keep := {"at": now(), "score": scores.get(id, 0)}
+	if strike_mode and strike.teams.has(id):
+		keep.team = strike.teams[id]
+		keep.money = strike.money.get(id, Strike.START_MONEY)
+		keep.weapon = strike.weapon.get(id, Weapon.PISTOL)
+		keep.stats = strike.stats.get(id, [0, 0, 0, 0]).duplicate()
+	departed[names[id]] = keep
+
+func take_departed(player_name: String) -> Dictionary:
+	for n in departed.keys():
+		if now() - float(departed[n].at) > REJOIN_TIME:
+			departed.erase(n)
+	if not departed.has(player_name):
+		return {}
+	var back: Dictionary = departed[player_name]
+	departed.erase(player_name)
+	return back
+
 func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 	if names.has(id) or not verified.has(id):
 		return
 	names[id] = clean(player_name)
 	colors[id] = Palette.clamp_index(color)
+	var back := take_departed(names[id])
+	if back.has("score"):
+		scores[id] = back.score
 	var drivers: Array = []
 	var transforms: Array = []
 	for c in game.cars:
@@ -277,12 +305,21 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 	game.add_remote(id, names[id], colors[id])
 	ready_peers.append(id)
 	_rpc_round.rpc_id(id, round.phase, round.left, round.number, scores, false)
+	if not strike_mode:
+		_rpc_party.rpc_id(id, party.to_array())
+		if back.has("score"):
+			broadcast_round(false) # everyone sees the restored score
 	for w in walls:
 		_rpc_wall.rpc_id(id, w[0], w[1])
 	if strike_mode and not pack_on.is_empty():
 		_rpc_packs.rpc_id(id, pack_on)
 	if strike_mode:
 		strike.add_player(id, team)
+		if back.has("team"):
+			strike.teams[id] = back.team # back on the old side; host_fill_bots makes room
+			strike.money[id] = back.money
+			strike.weapon[id] = back.weapon
+			strike.stats[id] = back.stats
 		if strike.phase == Strike.WARMUP:
 			host_strike_respawn()
 		else:
@@ -320,12 +357,14 @@ func _on_peer_left(id: int) -> void:
 	if not multiplayer.is_server():
 		return
 	ready_peers.erase(id) # first, so nothing is sent to the peer that left
+	remember_departed(id)
 	verified.erase(id)
 	last_ok.erase(id)
 	states.erase(id)
 	hoppers.erase(id)
 	scores.erase(id)
 	using.erase(id)
+	party.forget(id)
 	if strike_mode:
 		strike.remove_player(id)
 		broadcast_strike(false)
@@ -426,10 +465,49 @@ func _tick_round(delta: float) -> void:
 		host_new_round()
 	elif entered == Round.ENDED:
 		broadcast_round(false)
+	elif round.phase == Round.RUNNING and party.mode != Party.PAINT:
+		host_party_tick(delta)
 	else:
 		_resync += delta
 		if _resync >= 5.0:
 			broadcast_round(false)
+
+# Host: king of the hill and tag points, the hill moving, a new "it" when "it" has left.
+func host_party_tick(delta: float) -> void:
+	var before := party.to_array()
+	if party.mode == Party.TAG and not names.has(party.it) and not names.is_empty():
+		var ids: Array = names.keys()
+		ids.sort()
+		party.it = ids[randi() % ids.size()]
+	var positions := {}
+	for id in names:
+		if _on_foot(id):
+			var at := _pos_of(id)
+			if at.is_finite():
+				positions[id] = at
+	var spots := game.hill_spots()
+	var center: Vector3 = spots[party.hill_index % spots.size()] if not spots.is_empty() else Vector3.INF
+	var earned := party.tick(delta, positions, center, spots.size())
+	for id in earned:
+		scores[id] = scores.get(id, 0) + 1
+	if not earned.is_empty():
+		broadcast_round(false)
+	if party.hill_index != before[1] or party.it != before[3]:
+		broadcast_party()
+
+func broadcast_party() -> void:
+	var state := party.to_array()
+	for id in ready_peers:
+		_rpc_party.rpc_id(id, state)
+	apply_party(state)
+
+@rpc("authority", "reliable")
+func _rpc_party(state: Array) -> void:
+	apply_party(state)
+
+func apply_party(state: Array) -> void:
+	party.from_array(state)
+	game.on_party()
 
 func broadcast_round(fresh: bool) -> void:
 	_resync = 0.0
@@ -445,6 +523,8 @@ func host_new_round() -> void:
 	nudge_gate = Paint.ScoreGate.new()
 	nudge_gate.gap = Paint.NUDGE_GAP
 	broadcast_round(true)
+	party.new_round(names.keys(), round.number, game.hill_spots().size())
+	broadcast_party()
 	history.clear() # everyone is teleported: old positions must not be rewound to
 	var ids: Array = names.keys()
 	ids.sort()
@@ -984,9 +1064,14 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 					_rpc_kill.rpc_id(id, sender, victim)
 				apply_kill(sender, victim)
 				host_eject_dead()
+		elif party.mode == Party.TAG:
+			if party.try_tag(sender, victim):
+				scored_victims[victim] = true
+				broadcast_party()
 		elif gate.try_score(victim, at):
 			scored_victims[victim] = true
-			scores[sender] = scores.get(sender, 0) + 1
+			if party.mode == Party.PAINT:
+				scores[sender] = scores.get(sender, 0) + 1
 	for shot in shots:
 		var shown: int = shot[2] if scored_victims.has(shot[2]) else 0
 		for id in ready_peers:
@@ -1034,7 +1119,7 @@ func host_check_rams(at := now()) -> void:
 			var forward := Vector3(-sin(car.rotation.y), 0.0, -cos(car.rotation.y)) * signf(car.speed)
 			var away := Vector3(where.x - car.global_position.x, 0.0, where.z - car.global_position.z).normalized()
 			var impulse := (forward + away).normalized() * (Paint.RAM_KNOCK if hard else Paint.NUDGE_KNOCK)
-			if hard:
+			if hard and party.mode == Party.PAINT:
 				scores[car.driver] = scores.get(car.driver, 0) + 1
 			for peer in ready_peers:
 				_rpc_ram.rpc_id(peer, car.driver, id, impulse, hard, scores.get(car.driver, 0))

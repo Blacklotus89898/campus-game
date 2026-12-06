@@ -49,6 +49,8 @@ var tip := Label.new()
 var tips: Array[String] = []
 var tip_left := 0.0
 var _strike_tips_queued := false
+var hill_ring: MeshInstance3D
+var it_mark: MeshInstance3D
 var feed_lines: Array[String] = []
 var feed_left := 0.0
 var _last_beep := 0.0
@@ -256,6 +258,9 @@ func minimap_blips() -> Array:
 			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Color(0.2, 0.9, 0.3)})
 	for cloud in smokes:
 		out.append({pos = Vector2(cloud[0].x, cloud[0].z), kind = "ring", size = Throwable.SMOKE_RADIUS, color = Color(0.8, 0.8, 0.8)})
+	if not strike and net.party.mode == Party.HILL and not hill_spots().is_empty():
+		var hill: Vector3 = hill_spots()[net.party.hill_index % hill_spots().size()]
+		out.append({pos = Vector2(hill.x, hill.z), kind = "ring", size = Party.HILL_RADIUS, color = Color(0.2, 1.0, 0.3)})
 	for id in remotes:
 		var p: Player = remotes[id]
 		if strike:
@@ -718,6 +723,75 @@ func site_distances_text(from: Vector3) -> String:
 		parts.append("%s %d m" % ["ABCDEFGH"[i], roundi(Vector2(from.x, from.z).distance_to(Vector2(sites[i].x, sites[i].z)))])
 	return "  ".join(parts)
 
+# Where the king-of-the-hill ring can be: the two sites (it alternates).
+func hill_spots() -> Array[Vector3]:
+	return sites
+
+func party_status_text() -> String:
+	var p := net.party
+	var me := multiplayer.get_unique_id()
+	match p.mode:
+		Party.HILL:
+			var spots := hill_spots()
+			if spots.is_empty():
+				return ""
+			var center: Vector3 = spots[p.hill_index % spots.size()]
+			var d := roundi(Vector2(player.global_position.x, player.global_position.z).distance_to(Vector2(center.x, center.z)))
+			var here := d <= Party.HILL_RADIUS
+			return "KING OF THE HILL: hold the green ring alone for points (%d m)%s   moves in %d s" % [d, "  - you are in it!" if here else "", ceili(p.hill_left)]
+		Party.TAG:
+			if p.it == me:
+				return "YOU ARE IT: shoot someone to pass it on. Everyone else is scoring!"
+			if p.it != 0:
+				return "TAG: %s is it (green cone). Run! A point a second while you are not it" % net.names.get(p.it, "Someone")
+	return ""
+
+# Show the hill ring and who is "it".
+func on_party() -> void:
+	var p := net.party
+	if hill_ring == null:
+		hill_ring = MeshInstance3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = Party.HILL_RADIUS
+		mesh.bottom_radius = Party.HILL_RADIUS
+		mesh.height = 0.3
+		mesh.radial_segments = 32
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color(0.2, 1.0, 0.3, 0.35)
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mesh.material = material
+		hill_ring.mesh = mesh
+		add_child(hill_ring)
+	var spots := hill_spots()
+	hill_ring.visible = p.mode == Party.HILL and not spots.is_empty()
+	if hill_ring.visible:
+		var c: Vector3 = spots[p.hill_index % spots.size()]
+		hill_ring.global_position = c + Vector3.UP * 0.15
+	if it_mark == null:
+		it_mark = MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = 0.35
+		cone.height = 0.7
+		var cm := StandardMaterial3D.new()
+		cm.albedo_color = Color(0.2, 1.0, 0.3)
+		cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cone.material = cm
+		it_mark.mesh = cone
+		it_mark.rotation.x = PI # point down at the head
+		add_child(it_mark)
+	_place_it_mark()
+
+func _place_it_mark() -> void:
+	if it_mark == null:
+		return
+	var p := net.party
+	var who := player_of(p.it) if p.mode == Party.TAG and p.it != 0 else null
+	it_mark.visible = who != null and who.visible
+	if it_mark.visible:
+		it_mark.global_position = who.global_position + Vector3.UP * 2.6
+
 func strike_status_text() -> String:
 	var s := net.strike
 	var me := multiplayer.get_unique_id()
@@ -1101,6 +1175,8 @@ func _physics_process(delta: float) -> void:
 		status.text = strike_status_text()
 	else:
 		round_label.text = "Round %d   %s" % [net.round.number, Round.clock_text(net.round.left)] if net.round.phase == Round.RUNNING else "Round %d" % net.round.number
+		status.text = party_status_text()
+		_place_it_mark()
 	update_minimap(not Chat.typing and Input.is_action_pressed("map"))
 	if pause_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		pause_open = false # clicked back into the game
@@ -1137,6 +1213,11 @@ func _physics_process(delta: float) -> void:
 		try_fire()
 	if keys and Input.is_action_just_pressed("interact"):
 		interact()
+	if Input.is_action_just_pressed("pause"): # controller Start
+		if pause_open:
+			resume()
+		else:
+			open_pause()
 
 func interact() -> void:
 	if local_car != null:

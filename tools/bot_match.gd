@@ -74,8 +74,10 @@ func _watch() -> void:
 			still[id] = entry
 			if entry[1] > 12.0 and entry[1] - delta <= 12.0 and not game.net.using.get(id, false):
 				stuck_reports += 1
+				print("  stuck? %s at %s" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE))])
 				report.append("  stuck? %s at %s (%s)" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE)), "attacker" if s.teams.get(id, -1) == s.attacker_team() else "defender"])
 	elif s.phase == Strike.OVER and last_phase != Strike.OVER:
+		print("round %d: %s (kills %d, planted %s)" % [s.round_no, s.message, kills, plants > 0])
 		report.append("round %d: %s  (kills %d, bomb planted: %s, %.0f s)" % [s.round_no, s.message, kills, "yes" if plants > 0 else "no", Time.get_ticks_msec() / 1000.0 - started])
 		kills = 0
 		plants = 0
