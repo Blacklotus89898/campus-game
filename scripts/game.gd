@@ -37,7 +37,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run    E enter / exit car    Space brake"
+	label.text = "WASD move / drive    Shift run    E enter / exit car (stop first)    Space brake"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	add_child(hud)
