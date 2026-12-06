@@ -23,7 +23,7 @@ func run(t) -> void:
 	t.check(hit, "hit scores for the shooter on both peers")
 	t.check(host.player.slow_left > 0.0 and not host.player.can_shoot(), "victim is slowed on the host")
 	t.check(await h.wait_until(func(): return a.remotes[1].slow_left > 0.0), "victim shows slowed on the shooter's peer")
-	t.check(host.player.body_material.albedo_color == Palette.COLORS[5], "victim is painted in the shooter's colour")
+	t.check(host.player.body_material.albedo_color == Paint.HIT_COLOR, "victim is tinted red when hit")
 
 	# The same victim cannot score again within 3 s (host clock passed in).
 	var t0 := NetSession.now()

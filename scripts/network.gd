@@ -341,16 +341,15 @@ func _rpc_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: i
 
 func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int) -> void:
 	scores[shooter] = score
-	var color := color_of(shooter)
-	game.show_shot(shooter, to, color)
+	game.show_shot(shooter, to, Paint.TRACER_COLOR)
 	if victim != 0:
 		var target := game.player_of(victim)
 		if target != null:
-			target.hit_by(color)
+			target.hit_by(Paint.HIT_COLOR)
 		if victim == multiplayer.get_unique_id():
-			game.on_local_hit(color)
+			game.on_local_hit(Paint.HIT_COLOR)
 	else:
-		game.add_splat(to, normal, color)
+		game.add_splat(to, normal, Paint.HOLE_COLOR)
 
 # Host: cars driven fast enough hit walkers. Called every physics frame.
 func host_check_rams(at := now()) -> void:

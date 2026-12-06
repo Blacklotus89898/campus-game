@@ -69,7 +69,7 @@ func _add_light_and_hud() -> void:
 	add_child(world_env)
 	var hud := CanvasLayer.new()
 	var label := Label.new()
-	label.text = "WASD move / drive    Shift run / drift    Click paint    Tab scores    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
+	label.text = "WASD move / drive    Shift run / drift    Click shoot    Tab scores    E enter / exit car (stop first)    Space brake    Mouse look    Wheel zoom    Esc free mouse    F10 leave"
 	label.position = Vector2(12, 8)
 	hud.add_child(label)
 	var credit := Label.new()
@@ -197,18 +197,18 @@ func show_shot(shooter: int, to: Vector3, color: Color) -> void:
 	var length := from.distance_to(to)
 	if length < 0.1:
 		return
-	var tracer := World.make_mesh(Vector3(0.08, 0.08, length), color)
+	var tracer := World.make_mesh(Vector3(0.04, 0.04, length), color)
 	tracer.material_override = null
 	add_child(tracer)
 	tracer.global_position = (from + to) / 2
 	tracer.look_at(to, Vector3.UP if absf((to - from).normalized().y) < 0.99 else Vector3.RIGHT)
-	get_tree().create_timer(0.15).timeout.connect(tracer.queue_free)
+	get_tree().create_timer(0.08).timeout.connect(tracer.queue_free)
 
 func add_splat(pos: Vector3, normal: Vector3, color: Color) -> void:
 	var disc := MeshInstance3D.new()
 	var mesh := CylinderMesh.new()
-	mesh.top_radius = 0.6
-	mesh.bottom_radius = 0.6
+	mesh.top_radius = 0.1
+	mesh.bottom_radius = 0.1
 	mesh.height = 0.02
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
@@ -242,7 +242,7 @@ func _physics_process(delta: float) -> void:
 	if scoreboard.visible:
 		scoreboard.text = "SCOREBOARD\n" + scoreboard_text()
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
-	hopper_label.text = "Paint: " + "o".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
+	hopper_label.text = "Ammo: " + "|".repeat(hopper.shots(NetSession.now())) if local_car == null else ""
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		try_fire()
 	if Input.is_action_just_pressed("interact"):
