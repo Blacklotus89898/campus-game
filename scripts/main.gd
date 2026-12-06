@@ -29,7 +29,13 @@ func _ready() -> void:
 		var swatch := Button.new()
 		swatch.custom_minimum_size = Vector2(36, 28)
 		swatch.tooltip_text = Palette.NAMES[i]
-		swatch.modulate = Palette.COLORS[i]
+		for state in ["normal", "hover", "pressed", "focus"]:
+			var fill := StyleBoxFlat.new()
+			fill.bg_color = Palette.COLORS[i] if state != "hover" else Palette.COLORS[i].lightened(0.25)
+			fill.set_border_width_all(3 if state == "focus" else 0)
+			swatch.add_theme_stylebox_override(state, fill)
+		swatch.add_theme_color_override("font_color", Color.WHITE)
+		swatch.add_theme_font_size_override("font_size", 22)
 		swatch.pressed.connect(pick_color.bind(i))
 		swatches.add_child(swatch)
 		color_buttons.append(swatch)
@@ -62,7 +68,7 @@ func _ready() -> void:
 func pick_color(i: int) -> void:
 	color_index = Palette.clamp_index(i)
 	for b in color_buttons.size():
-		color_buttons[b].text = "x" if b == color_index else ""
+		color_buttons[b].text = "OK" if b == color_index else ""
 
 # Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --report=seconds
 # --report prints the connection status after that many seconds and quits (for testing).

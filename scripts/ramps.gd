@@ -8,7 +8,7 @@ const WIDTH := 6.0
 const KINDS: Array[String] = ["arts", "museum", "library_low"]
 # Outward directions to try, in order. The portico is on the south (+Z) side of arts and museum.
 const SIDES: Array[Vector2] = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, -1), Vector2(0, 1)]
-const STUNT_BASE := Vector3(-30, 0, 30)
+const STUNT_BASE := Vector3(34, 0, 19) # on the main street, just past the yellow car
 const STUNT_RISE := 3.0
 const STUNT_LENGTH := 12.0
 
@@ -29,7 +29,7 @@ static func wedge(ramp_name: String, base: Vector3, up: Vector2, length: float, 
 	_quad(tool, b, c, Vector3(c.x, floor_y, c.z), Vector3(b.x, floor_y, b.z))
 	_quad(tool, d, c, Vector3(c.x, floor_y, c.z), Vector3(d.x, floor_y, d.z))
 	tool.generate_normals()
-	return World.make_surface(ramp_name, tool.commit(), Color(0.55, 0.52, 0.48))
+	return World.make_surface(ramp_name, tool.commit(), Color(1.0, 0.5, 0.1))
 
 static func _quad(tool: SurfaceTool, p: Vector3, q: Vector3, r: Vector3, s: Vector3) -> void:
 	for v in [p, q, r, p, r, s]:
