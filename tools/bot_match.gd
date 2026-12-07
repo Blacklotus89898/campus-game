@@ -72,7 +72,7 @@ func _watch() -> void:
 			else:
 				entry[1] += delta
 			still[id] = entry
-			if entry[1] > 12.0 and entry[1] - delta <= 12.0 and not game.net.using.get(id, false):
+			if entry[1] > 12.0 and entry[1] - delta <= 12.0 and not game.net.using.get(id, false) and not _holding(body.global_position, s):
 				stuck_reports += 1
 				print("  stuck? %s at %s" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE))])
 				report.append("  stuck? %s at %s (%s)" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE)), "attacker" if s.teams.get(id, -1) == s.attacker_team() else "defender"])
@@ -98,3 +98,14 @@ func _watch() -> void:
 			quit(0)
 	if s.phase != Strike.LIVE or last_phase != 99:
 		last_phase = s.phase if not (s.phase == Strike.LIVE and last_phase == 99) else 99
+
+# Bots stand still on purpose near a bomb site or the planted bomb (Bot.goal adds up to 5 m of hold_offset).
+func _holding(at: Vector3, s: Strike) -> bool:
+	var flat := Vector2(at.x, at.z)
+	var spots: Array = game.sites.duplicate()
+	if s.bomb == Strike.PLANTED or s.carrier == 0:
+		spots.append(s.bomb_pos)
+	for spot: Vector3 in spots:
+		if flat.distance_to(Vector2(spot.x, spot.z)) < Strike.SITE_RADIUS + 2.0:
+			return true
+	return false
