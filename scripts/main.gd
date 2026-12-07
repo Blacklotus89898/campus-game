@@ -1,7 +1,7 @@
 class_name Main
 extends Node
 
-const VERSION := "0.23.0"
+const VERSION := "0.24.0"
 ## Menu and game lifecycle.
 
 var game: Game
@@ -14,6 +14,7 @@ var color_index := 0
 var color_buttons: Array[Button] = []
 var team_pick := -1
 var strike_check := CheckBox.new()
+var zombie_check := CheckBox.new()
 var team_button := OptionButton.new()
 var codes_label := Label.new()
 var small_check := CheckBox.new()
@@ -65,6 +66,14 @@ func _ready() -> void:
 	strike_check.text = "Strike mode (host: teams, bomb, health)"
 	strike_check.toggled.connect(func(on: bool): mode_button.disabled = on)
 	box.add_child(strike_check)
+	zombie_check.text = "Zombie waves (you and friends vs bot zombies; Bots = teammates)"
+	zombie_check.toggled.connect(func(on: bool):
+		if on:
+			strike_check.button_pressed = true)
+	strike_check.toggled.connect(func(on: bool):
+		if not on:
+			zombie_check.button_pressed = false)
+	box.add_child(zombie_check)
 	small_check.text = "Small play area (Strike: around the bomb sites)"
 	box.add_child(small_check)
 	for n in [0, 2, 3, 4]:
@@ -145,7 +154,7 @@ func pick_color(i: int) -> void:
 	for b in color_buttons.size():
 		color_buttons[b].text = "OK" if b == color_index else ""
 
-# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --strike  --team=blue|orange  --mode=hill|tag  --small  --bots=N  --report=seconds
+# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --strike  --zombies  --team=blue|orange  --mode=hill|tag  --small  --bots=N  --report=seconds
 # --report prints the connection status after that many seconds and quits (for testing).
 func _run_command_line(args: PackedStringArray) -> void:
 	var options := {}
@@ -155,6 +164,8 @@ func _run_command_line(args: PackedStringArray) -> void:
 	var who: String = options.get("name", "Tester")
 	if options.has("strike"):
 		strike_check.button_pressed = true
+	if options.has("zombies"):
+		zombie_check.button_pressed = true
 	if options.has("small"):
 		small_check.button_pressed = true
 	if options.has("mode"):
@@ -232,7 +243,8 @@ func start_solo() -> void:
 	game.net.bind_ip = "127.0.0.1"
 	game.net.strike_mode = true
 	game.net.small_area = small_check.button_pressed
-	game.net.bot_fill = maxi(bots_button.get_selected_id(), 2)
+	game.net.zombie_mode = zombie_check.button_pressed
+	game.net.bot_fill = bots_button.get_selected_id() if zombie_check.button_pressed else maxi(bots_button.get_selected_id(), 2)
 	for port in range(NetSession.DEFAULT_PORT, NetSession.DEFAULT_PORT + 10):
 		if game.net.host(name_edit.text, port) == OK:
 			return
@@ -244,6 +256,7 @@ func start_host(player_name: String, port := NetSession.DEFAULT_PORT) -> void:
 	game.net.party.mode = mode_button.get_selected_id() if not strike_check.button_pressed else Party.PAINT
 	game.net.small_area = small_check.button_pressed
 	game.net.bot_fill = bots_button.get_selected_id() if strike_check.button_pressed else 0
+	game.net.zombie_mode = zombie_check.button_pressed and strike_check.button_pressed
 	var err := game.net.host(player_name, port)
 	if err != OK:
 		leave("Could not host on port %d (in use?)" % port)

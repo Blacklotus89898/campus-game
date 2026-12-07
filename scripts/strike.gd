@@ -42,6 +42,14 @@ const UTILITY_PRICES: Array[int] = [0, 300, 200, 400]
 const BUY_SMOKE := 5 # buy() choices after the weapons (Weapon.TABLE.size())
 const BUY_FLASH := 6
 const BUY_FIRE := 7
+# Zombie waves: people (Blue) against bot zombies (Orange). No bomb, no side swap. Clear a wave (or outlast
+# the clock) and the next, bigger one comes after the buy time; the run ends when every person is down.
+const SURVIVORS := BLUE
+const ZOMBIES := ORANGE
+const WAVE_MAX := 10
+const ZOMBIE_HP := 60
+const ZOMBIE_HP_STEP := 15 # more per wave
+const ZOMBIE_HP_MAX := 180
 
 var warmup_time := WARMUP_TIME
 var live_time := LIVE_TIME
@@ -66,8 +74,31 @@ var progress := 0.0 # plant or defuse progress, 0..1
 var message := ""
 var last_winner := -1
 var match_over := false
+var zombies := false
+
+const ZOMBIE_COLOR := Color(0.35, 0.65, 0.25)
+const ZOMBIE_NAMES: Array[String] = ["Survivors", "Zombies"]
+
+func team_name(team: int) -> String:
+	return ZOMBIE_NAMES[team] if zombies else TEAM_NAMES[team]
+
+func team_color(team: int) -> Color:
+	return ZOMBIE_COLOR if zombies and team == ZOMBIES else TEAM_COLORS[team]
+
+# Zombies in this wave.
+static func wave_size(wave: int) -> int:
+	return mini(1 + wave * 2, WAVE_MAX)
+
+static func zombie_hp(wave: int) -> int:
+	return mini(ZOMBIE_HP + ZOMBIE_HP_STEP * (wave - 1), ZOMBIE_HP_MAX)
+
+# Full health at the start of a round.
+func start_hp(id: int) -> int:
+	return zombie_hp(round_no) if zombies and teams.get(id, -1) == ZOMBIES else HP
 
 func attacker_team() -> int:
+	if zombies:
+		return ZOMBIES
 	return ORANGE if ((round_no - 1) / HALF) % 2 == 0 else BLUE
 
 func defender_team() -> int:
@@ -75,6 +106,8 @@ func defender_team() -> int:
 
 # The wanted team if that keeps the teams within one player of each other, else the smaller team.
 func choose_team(want: int) -> int:
+	if zombies:
+		return SURVIVORS # zombies are bots, put on their side by the host
 	var b := team_count(BLUE)
 	var o := team_count(ORANGE)
 	if want == BLUE and b <= o:
@@ -88,14 +121,14 @@ func add_player(id: int, want := -1) -> void:
 	if teams.has(id):
 		return
 	teams[id] = choose_team(want)
-	hp[id] = HP if phase == WARMUP else 0
+	hp[id] = start_hp(id) if phase == WARMUP else 0
 	money[id] = START_MONEY
 	weapon[id] = Weapon.PISTOL
 	utility[id] = NO_UTILITY
 
 # Only in the warm-up, and only if the teams stay balanced.
 func switch_team(id: int, want: int) -> bool:
-	if phase != WARMUP or not teams.has(id) or teams[id] == want:
+	if zombies or phase != WARMUP or not teams.has(id) or teams[id] == want:
 		return false
 	var old: int = teams[id]
 	teams.erase(id)
@@ -157,7 +190,7 @@ func can_start() -> bool:
 
 func start_round() -> void:
 	for id in teams:
-		hp[id] = HP
+		hp[id] = start_hp(id)
 	bomb = NO_BOMB
 	bomb_left = 0.0
 	bomb_site = -1
@@ -254,7 +287,7 @@ func add_money(id: int, amount: int) -> void:
 
 # A health pack: only while live, only for the living, only if hurt.
 func heal(id: int, amount := HEAL) -> bool:
-	if phase != LIVE or not is_alive(id) or hp[id] >= HP:
+	if phase != LIVE or not is_alive(id) or hp[id] >= HP or (zombies and teams.get(id, -1) == ZOMBIES):
 		return false
 	hp[id] = mini(hp[id] + amount, HP)
 	return true
@@ -284,6 +317,8 @@ func use(planter_site: int, defuser_near: bool, delta: float, defuser := 0) -> v
 
 # One attacker gets the bomb; it changes every round.
 func pick_carrier() -> int:
+	if zombies:
+		return 0
 	var ids: Array = []
 	for id in teams:
 		if teams[id] == attacker_team() and is_alive(id):
@@ -295,7 +330,7 @@ func pick_carrier() -> int:
 
 # An alive attacker walking over the dropped bomb picks it up.
 func try_pick_up(id: int, at: Vector3) -> bool:
-	if phase != LIVE or bomb != NO_BOMB or carrier != 0 or not is_alive(id) or teams.get(id, -1) != attacker_team():
+	if zombies or phase != LIVE or bomb != NO_BOMB or carrier != 0 or not is_alive(id) or teams.get(id, -1) != attacker_team():
 		return false
 	if Vector2(at.x - bomb_pos.x, at.z - bomb_pos.z).length() > PICKUP_RANGE or absf(at.y - bomb_pos.y) > 3.0:
 		return false
@@ -317,6 +352,14 @@ func tick(delta: float) -> String:
 				return "live"
 		LIVE:
 			left = maxf(left - delta, 0.0)
+			if zombies:
+				if alive(SURVIVORS) == 0:
+					return _end_round(ZOMBIES, "")
+				if alive(ZOMBIES) == 0:
+					return _end_round(SURVIVORS, "Wave %d cleared" % round_no)
+				if left <= 0.0:
+					return _end_round(SURVIVORS, "Survived wave %d" % round_no)
+				return ""
 			if carrier != 0 and not is_alive(carrier):
 				carrier = 0 # dropped where the carrier fell
 			if bomb == PLANTED:
@@ -360,6 +403,12 @@ func _end_round(winner: int, reason: String) -> String:
 	for id in teams:
 		add_money(id, WIN_BONUS if teams[id] == winner else LOSS_BONUS)
 	message = "%s wins: %s" % [TEAM_NAMES[winner], reason]
+	if zombies:
+		message = reason
+		if winner == ZOMBIES:
+			match_over = true
+			message = "Overrun on wave %d! Starting again from wave 1" % round_no
+		return "round_over"
 	if wins[winner] >= WINS_NEEDED:
 		match_over = true
 		message = "%s wins the match! (%s)" % [TEAM_NAMES[winner], reason]
@@ -367,7 +416,7 @@ func _end_round(winner: int, reason: String) -> String:
 
 func to_dict() -> Dictionary:
 	return {"phase": phase, "left": left, "round_no": round_no, "wins": wins, "teams": teams, "hp": hp, "money": money, "weapon": weapon, "utility": utility, "small": small, "bomb": bomb,
-		"bomb_left": bomb_left, "bomb_site": bomb_site, "bomb_pos": bomb_pos, "carrier": carrier, "stats": stats, "progress": progress, "message": message, "last_winner": last_winner, "match_over": match_over}
+		"bomb_left": bomb_left, "bomb_site": bomb_site, "bomb_pos": bomb_pos, "carrier": carrier, "stats": stats, "progress": progress, "message": message, "last_winner": last_winner, "match_over": match_over, "zombies": zombies}
 
 func from_dict(d: Dictionary) -> void:
 	phase = d.phase
@@ -390,3 +439,4 @@ func from_dict(d: Dictionary) -> void:
 	message = d.message
 	last_winner = d.last_winner
 	match_over = d.match_over
+	zombies = d.get("zombies", false)

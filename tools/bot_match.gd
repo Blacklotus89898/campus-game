@@ -5,6 +5,7 @@ extends SceneTree
 
 var game: Game
 var rounds := 5
+var zombies := false # --zombies: survivor bots (--bots of them) against zombie waves
 var report: Array[String] = []
 var last_phase := -1
 var plants := 0
@@ -24,6 +25,8 @@ func _initialize() -> void:
 			rounds = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--bots="):
 			bots = int(arg.get_slice("=", 1))
+		elif arg == "--zombies":
+			zombies = true
 	_start.call_deferred(bots)
 
 func _start(bots: int) -> void:
@@ -33,6 +36,7 @@ func _start(bots: int) -> void:
 	game.net.strike_mode = true
 	game.net.small_area = true
 	game.net.bot_fill = bots
+	game.net.zombie_mode = zombies
 	game.net.bind_ip = "127.0.0.1"
 	root.add_child(game)
 	await process_frame

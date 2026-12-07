@@ -61,6 +61,7 @@ var status := Label.new()
 var local_team := -1 # menu preference: -1 auto, 0 blue, 1 orange
 var sites: Array[Vector3] = []
 var defender_spots: Array[Vector3] = []
+var _zombie_spots: Array[Vector3] = []
 var wall_nodes: Array[StaticBody3D] = []
 var building_outlines: Array = []
 var pack_spots: Array[Vector3] = []
@@ -281,7 +282,7 @@ func minimap_blips() -> Array:
 		if strike:
 			if s.teams.get(id, -2) != s.teams.get(me, -1) or not s.is_alive(id):
 				continue
-			out.append({pos = Vector2(p.global_position.x, p.global_position.z), color = Strike.TEAM_COLORS[s.teams[id]]})
+			out.append({pos = Vector2(p.global_position.x, p.global_position.z), color = s.team_color(s.teams[id])})
 		else:
 			out.append({pos = Vector2(p.global_position.x, p.global_position.z), color = p.own_color})
 	if strike and s.bomb == Strike.PLANTED:
@@ -653,9 +654,35 @@ func team_spawn(s: Strike, id: int) -> Vector3:
 			mates.append(other)
 	mates.sort()
 	var index := mates.find(id)
+	if s.zombies and s.teams[id] == Strike.ZOMBIES:
+		var spots := zombie_spots()
+		return spots[(index * 5) % spots.size()] # spread round the ring
 	if s.teams[id] == s.attacker_team():
 		return start_spot(index)
 	return defender_spots[index % defender_spots.size()]
+
+# Zombie waves come from a ring about 45 m round the survivors' spawn, off buildings and cover.
+const ZOMBIE_RING := 45.0
+
+func zombie_spots() -> Array[Vector3]:
+	if not _zombie_spots.is_empty():
+		return _zombie_spots
+	var centre := Vector2.ZERO
+	for d in defender_spots:
+		centre += Vector2(d.x, d.z) / defender_spots.size()
+	for k in 12:
+		var dir := Vector2.from_angle(k * TAU / 12.0)
+		for reach in [ZOMBIE_RING, ZOMBIE_RING - 8.0, ZOMBIE_RING + 6.0, ZOMBIE_RING - 16.0]:
+			var at := Strike.free_spot(centre + dir * reach, building_outlines + world.ramp_footprints, 3.0)
+			var clear := true
+			for c in cover_plan:
+				clear = clear and at.distance_to(c.pos) > 3.0
+			if clear:
+				_zombie_spots.append(Vector3(at.x, World.height(at.x, at.y) + 0.3, at.y))
+				break
+	if _zombie_spots.is_empty():
+		_zombie_spots.append(start_spot(0))
+	return _zombie_spots
 
 # True if a wall may not go here: in or beside a building, on a bomb site or spawn, or on a player.
 func wall_blocked(pos: Vector3) -> bool:
@@ -742,7 +769,7 @@ func on_strike(fresh: bool) -> void:
 		var p := player_of(id)
 		if p == null:
 			continue
-		p.own_color = Strike.TEAM_COLORS[s.teams[id]]
+		p.own_color = s.team_color(s.teams[id])
 		if p.slow_left <= 0.0 and p.stun_left <= 0.0:
 			p.body_material.albedo_color = p.own_color
 		var alive := s.is_alive(id)
@@ -758,7 +785,7 @@ func on_strike(fresh: bool) -> void:
 	if hopper.weapon != _my_weapon():
 		hopper = Paint.Hopper.new(_my_weapon())
 	# Planted, or lying where its carrier fell (anyone can see a dropped bomb).
-	bomb_mark.visible = s.bomb == Strike.PLANTED or (s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE and s.carrier == 0)
+	bomb_mark.visible = not s.zombies and (s.bomb == Strike.PLANTED or (s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE and s.carrier == 0))
 	bomb_mark.position = s.bomb_pos + Vector3.UP * 0.3
 	if s.carrier != _last_carrier:
 		if s.carrier == multiplayer.get_unique_id() and s.phase == Strike.LIVE:
@@ -851,6 +878,8 @@ func strike_banner_text() -> String:
 	if s.phase == Strike.WARMUP:
 		if not s.can_start():
 			return "Waiting for players on both teams"
+		if s.zombies:
+			return "Wave %d: %d zombies in %d" % [s.round_no, Strike.wave_size(s.round_no), ceili(s.left)]
 		return "Round %d starts in %d" % [s.round_no, ceili(s.left)]
 	return ""
 
@@ -950,6 +979,8 @@ func strike_status_text() -> String:
 	var me := multiplayer.get_unique_id()
 	if not s.teams.has(me):
 		return ""
+	if s.zombies:
+		return zombie_status_text()
 	var role := "ATTACK" if s.teams[me] == s.attacker_team() else "DEFEND"
 	var line := "%s %s   HP %d" % [Strike.TEAM_NAMES[s.teams[me]], role, s.hp.get(me, 0)]
 	if not s.is_alive(me) and s.phase != Strike.WARMUP:
@@ -983,11 +1014,34 @@ func strike_status_text() -> String:
 		line += "   %d%%" % int(s.progress * 100.0)
 	return line
 
+func zombie_status_text() -> String:
+	var s := net.strike
+	var me := multiplayer.get_unique_id()
+	var line := "SURVIVOR   HP %d   Wave %d: %d zombie(s) left" % [s.hp.get(me, 0), s.round_no, s.alive(Strike.ZOMBIES)]
+	if not s.is_alive(me) and s.phase != Strike.WARMUP:
+		line += "   (down until the next wave)"
+	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
+	if s.utility.get(me, 0) != Strike.NO_UTILITY:
+		line += " + %s (G)" % Strike.UTILITY_NAMES[s.utility[me]]
+	if s.phase == Strike.WARMUP:
+		var menu: Array[String] = []
+		for i in Weapon.TABLE.size():
+			menu.append("%d %s%s" % [i + 1, Weapon.TABLE[i].name, "" if Weapon.TABLE[i].price == 0 else " $" + str(Weapon.TABLE[i].price)])
+		menu.append("%d Smoke $%d" % [Strike.BUY_SMOKE + 1, Strike.UTILITY_PRICES[Strike.SMOKE]])
+		menu.append("%d Flash $%d" % [Strike.BUY_FLASH + 1, Strike.UTILITY_PRICES[Strike.FLASH]])
+		menu.append("%d Fire $%d" % [Strike.BUY_FIRE + 1, Strike.UTILITY_PRICES[Strike.FIRE]])
+		line += "
+BUY: " + "   ".join(menu)
+	elif s.phase == Strike.LIVE:
+		line += "
+Zombies only bite up close: keep moving, stick together, and use the upstairs windows"
+	return line
+
 func strike_scoreboard_text() -> String:
 	var s := net.strike
 	var out := []
 	for team in [Strike.BLUE, Strike.ORANGE]:
-		out.append("%s  %d" % [Strike.TEAM_NAMES[team].to_upper(), s.wins[team]])
+		out.append("%s  %d" % [s.team_name(team).to_upper(), s.wins[team]])
 		var ids: Array = []
 		for id in s.teams:
 			if s.teams[id] == team:
@@ -1272,7 +1326,7 @@ func queue_tips() -> void:
 
 # Strike tips come once the game knows it is a Strike match (clients learn it from the host).
 func queue_strike_tips() -> void:
-	if _strike_tips_queued or Settings.strike_tips_done:
+	if _strike_tips_queued or Settings.strike_tips_done or net.strike.zombies:
 		return
 	_strike_tips_queued = true
 	tips.append_array(STRIKE_TIPS)

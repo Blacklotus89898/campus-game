@@ -23,7 +23,8 @@ var round := Round.new()
 var strike_mode := false
 var strike := Strike.new()
 var small_area := false # host menu choice, copied into strike.small
-var bot_fill := 0 # host: add bots until each team has this many players
+var bot_fill := 0 # host: add bots until each team has this many players (zombie waves: survivor teammates)
+var zombie_mode := false # host: Strike as zombie waves
 var bots: Dictionary = {} # host: id -> Bot
 var _nav: BotNav
 var _next_bot := 0
@@ -104,6 +105,7 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	colors = {1: game.local_color}
 	if strike_mode:
 		strike.small = small_area
+		strike.zombies = zombie_mode
 		strike.add_player(1, game.local_team)
 		host_strike_respawn()
 		host_fill_bots()
@@ -138,6 +140,7 @@ func leave() -> void:
 	wall_counts.clear()
 	strike = Strike.new()
 	strike_mode = false
+	zombie_mode = false
 	scores.clear()
 	hoppers.clear()
 	gate = Paint.ScoreGate.new()
@@ -406,11 +409,14 @@ func host_fill_bots() -> void:
 	var changed := false
 	for team in [Strike.BLUE, Strike.ORANGE]:
 		var count := strike.team_count(team)
-		while count < bot_fill:
+		var want := bot_fill
+		if strike.zombies:
+			want = Strike.wave_size(strike.round_no) if team == Strike.ZOMBIES else bot_fill
+		while count < want:
 			_add_bot(team)
 			count += 1
 			changed = true
-		while count > bot_fill:
+		while count > want:
 			var gone := 0
 			for id in bots:
 				if strike.teams.get(id, -1) == team:
@@ -429,6 +435,8 @@ func host_fill_bots() -> void:
 func _add_bot(team: int) -> int:
 	var id := BOT_ID_BASE + _next_bot
 	var label := "BOT " + Bot.NAMES[_next_bot % Bot.NAMES.size()]
+	if strike.zombies and team == Strike.ZOMBIES:
+		label = "ZOMBIE %d" % (_next_bot + 1)
 	_next_bot += 1
 	names[id] = label
 	colors[id] = 0
@@ -439,7 +447,7 @@ func _add_bot(team: int) -> int:
 	bots[id] = Bot.new(id, self, body)
 	strike.add_player(id, team)
 	strike.teams[id] = team
-	strike.hp[id] = Strike.HP if strike.phase == Strike.WARMUP else 0
+	strike.hp[id] = strike.start_hp(id) if strike.phase == Strike.WARMUP else 0
 	for other in ready_peers:
 		_rpc_joined.rpc_id(other, id, label, 0)
 	return id
@@ -620,6 +628,8 @@ func _tick_strike(delta: float) -> void:
 	if event == "next_round" or event == "match_reset":
 		if event == "match_reset":
 			scores = {}
+		if strike.zombies:
+			host_fill_bots() # the next wave's size
 		host_strike_respawn()
 	elif event != "":
 		broadcast_strike(false)
@@ -638,7 +648,7 @@ func host_eject_dead() -> void:
 
 # Host: the bomb follows its carrier; a dropped one is picked up by the next attacker over it.
 func host_track_bomb() -> void:
-	if strike.bomb != Strike.NO_BOMB:
+	if strike.bomb != Strike.NO_BOMB or strike.zombies:
 		return
 	if strike.carrier != 0 and strike.is_alive(strike.carrier):
 		var at := _pos_of(strike.carrier)
@@ -654,7 +664,7 @@ func host_track_bomb() -> void:
 			return
 
 func host_strike_use(delta: float) -> void:
-	if strike.phase != Strike.LIVE:
+	if strike.phase != Strike.LIVE or strike.zombies:
 		return
 	var site := -1
 	var defusing := false
@@ -1007,7 +1017,7 @@ func host_melee(sender: int, dir: Vector3, at := now()) -> bool:
 	if not strike_mode or strike.phase != Strike.LIVE or not strike.is_alive(sender):
 		return false
 	var shooter := game.player_of(sender)
-	if shooter == null or (sender != 1 and not ready_peers.has(sender)) or not shooter.can_shoot() or not dir.is_finite():
+	if shooter == null or (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)) or not shooter.can_shoot() or not dir.is_finite():
 		return false
 	var on_foot: bool = game.local_car == null if sender == 1 else (states.has(sender) and states[sender][3] == -1)
 	var flat := Vector3(dir.x, 0.0, dir.z)

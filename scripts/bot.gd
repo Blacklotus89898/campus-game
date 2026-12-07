@@ -13,6 +13,7 @@ const HIDE_TIME := 1.8 # look away from its own flash
 const THINK_EVERY := 0.2
 const WAYPOINT_REACH := 1.6
 const STAIR_REACH := 0.45 # scripted stair points are tight: a switchback has no room to cut corners
+const ZOMBIE_PACE := 0.7 # of a running player: you can outrun them, not while aiming
 const PERCH_SHARE := 2 # about one defender in this many holds a window upstairs
 
 static var _perches: Dictionary = {} # Interior plan id -> Interior.perches
@@ -84,6 +85,9 @@ func update(delta: float) -> void:
 		return
 	if s.phase == Strike.WARMUP:
 		net.using[id] = false
+		if bought_round != s.round_no and is_zombie():
+			bought_round = s.round_no
+			perch = []
 		if bought_round != s.round_no:
 			bought_round = s.round_no
 			_shop()
@@ -93,6 +97,9 @@ func update(delta: float) -> void:
 		return
 	blind_left = maxf(blind_left - delta, 0.0)
 	fire_left = maxf(fire_left - delta, 0.0)
+	if is_zombie():
+		_zombie(delta)
+		return
 	if hide_left > 0.0:
 		hide_left -= delta
 		net.using[id] = false
@@ -149,6 +156,45 @@ func _pick_perch() -> void:
 			if seen >= 2:
 				best_d = d
 				perch = spot
+
+func is_zombie() -> bool:
+	return net.strike.zombies and net.strike.teams.get(id, -1) == Strike.ZOMBIES
+
+# A zombie: after the nearest survivor (no need to see them), bites up close.
+func _zombie(delta: float) -> void:
+	net.using[id] = false
+	think_left -= delta
+	if think_left <= 0.0:
+		think_left = THINK_EVERY
+		target = _nearest_survivor()
+	var prey := net.game.player_of(target) if target != 0 else null
+	if prey == null or not net.strike.is_alive(target):
+		target = 0
+		body.step(Vector2.ZERO, false, delta)
+		return
+	var to := prey.global_position - body.global_position
+	var flat := Vector2(to.x, to.z)
+	if flat.length() < NetSession.MELEE_RANGE - 0.5 and absf(to.y) < 1.4:
+		_face(flat)
+		net.host_melee(id, Vector3(to.x, 0.0, to.z), NetSession.now())
+		body.step(Vector2.ZERO, false, delta)
+		return
+	_move(Vector2(prey.global_position.x, prey.global_position.z), prey.global_position.y, delta, ZOMBIE_PACE)
+
+func _nearest_survivor() -> int:
+	var best := 0
+	var best_d := INF
+	for other in net.strike.teams:
+		if net.strike.teams[other] != Strike.SURVIVORS or not net.strike.is_alive(other):
+			continue
+		var p := net.game.player_of(other)
+		if p == null:
+			continue
+		var d := p.global_position.distance_to(body.global_position)
+		if d < best_d:
+			best_d = d
+			best = other
+	return best
 
 func _shop() -> void:
 	var money: int = net.strike.money.get(id, 0)
@@ -305,6 +351,11 @@ func _go(delta: float) -> void:
 			var site_y: float = net.game.sites[plan_site % net.game.sites.size()].y
 			if _throw_at(Vector3(want.x, site_y, want.y)):
 				return
+	_move(want, want_y, delta)
+
+# Walk one step towards `want` (at height want_y; NAN: on the ground), round things and up or down stairs.
+func _move(want: Vector2, want_y: float, delta: float, pace := 1.0) -> void:
+	var here := Vector2(body.global_position.x, body.global_position.z)
 	var next := _next_point(want, want_y)
 	var dir := next - here
 	if dodge_left > 0.0:
@@ -324,7 +375,7 @@ func _go(delta: float) -> void:
 			dodge_dir = dir.orthogonal().normalized() * (1.0 if rng.randf() < 0.5 else -1.0)
 			path.clear()
 		stuck_from = body.global_position
-	body.step(Vector2(0, -1), true, delta, jump)
+	body.step(Vector2(0, -pace), true, delta, jump)
 
 # Where to walk now on the way to `want` (at height want_y; NAN: on the ground). Upper floors are
 # reached only by the stairs: ground paths (2D) are used only on the ground floor or outside.
