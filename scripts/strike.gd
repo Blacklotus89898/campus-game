@@ -36,10 +36,12 @@ const PICKUP_RANGE := 2.0
 const NO_UTILITY := 0
 const SMOKE := 1
 const FLASH := 2
-const UTILITY_NAMES: Array[String] = ["", "Smoke", "Flash"]
-const UTILITY_PRICES: Array[int] = [0, 300, 200]
+const FIRE := 3
+const UTILITY_NAMES: Array[String] = ["", "Smoke", "Flash", "Fire"]
+const UTILITY_PRICES: Array[int] = [0, 300, 200, 400]
 const BUY_SMOKE := 5 # buy() choices after the weapons (Weapon.TABLE.size())
 const BUY_FLASH := 6
+const BUY_FIRE := 7
 
 var warmup_time := WARMUP_TIME
 var live_time := LIVE_TIME
@@ -174,7 +176,13 @@ func take_utility(id: int) -> int:
 
 # Returns true if this hit eliminated the player. No friendly fire.
 func damage(shooter: int, victim: int, amount := DAMAGE, head := false) -> bool:
-	if phase != LIVE or not is_alive(victim) or not is_alive(shooter) or teams.get(shooter, -1) == teams.get(victim, -2):
+	if not is_alive(shooter):
+		return false
+	return burn(shooter, victim, amount, head)
+
+# Like damage, but the thrower of a fire need not be alive any more.
+func burn(shooter: int, victim: int, amount: int, head := false) -> bool:
+	if phase != LIVE or not is_alive(victim) or teams.get(shooter, -1) == teams.get(victim, -2):
 		return false
 	var dealt := mini(amount, hp[victim])
 	hp[victim] -= dealt
@@ -224,8 +232,8 @@ func mvp() -> int:
 func buy(id: int, want: int) -> bool:
 	if phase != WARMUP or not teams.has(id):
 		return false
-	if want == BUY_SMOKE or want == BUY_FLASH:
-		var kind := SMOKE if want == BUY_SMOKE else FLASH
+	if want == BUY_SMOKE or want == BUY_FLASH or want == BUY_FIRE:
+		var kind := SMOKE if want == BUY_SMOKE else (FLASH if want == BUY_FLASH else FIRE)
 		if utility.get(id, NO_UTILITY) != NO_UTILITY or money.get(id, 0) < UTILITY_PRICES[kind]:
 			return false
 		money[id] = money[id] - UTILITY_PRICES[kind]

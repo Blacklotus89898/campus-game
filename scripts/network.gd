@@ -614,6 +614,7 @@ func _tick_strike(delta: float) -> void:
 	host_strike_use(delta)
 	if strike.phase == Strike.LIVE:
 		host_check_packs(delta)
+		host_burn(delta)
 		host_track_bomb()
 	var event := strike.tick(delta)
 	if event == "next_round" or event == "match_reset":
@@ -781,6 +782,8 @@ func host_buy(sender: int, want: int) -> bool:
 # --- smoke and flash -------------------------------------------------------------
 
 var smokes: Array = [] # [centre, ends at] on every peer; the host's list also hides players from bots
+var fires: Array = [] # [centre, ends at, thrower] on every peer; the host burns players in them
+var _burn_left := 0.0
 
 func request_throw(from: Vector3, dir: Vector3) -> void:
 	if multiplayer.is_server():
@@ -819,10 +822,21 @@ func apply_throw(sender: int, kind: int, points: Array) -> void:
 	game.show_throw(sender, kind, points)
 
 # Called on every peer when a throwable goes off (after its flight).
-func detonate(kind: int, at: Vector3) -> void:
+func detonate(kind: int, at: Vector3, thrower := 0) -> void:
 	if kind == Strike.SMOKE:
 		smokes.append([at, now() + Throwable.SMOKE_TIME])
 		game.add_smoke(at)
+		var out := fires.filter(func(f): return Throwable.doused(f[0], at))
+		if not out.is_empty():
+			fires = fires.filter(func(f): return not Throwable.doused(f[0], at))
+			game.douse_fires(at)
+	elif kind == Strike.FIRE:
+		for c in smokes:
+			if Throwable.doused(at, c[0]):
+				game.add_puff(at, Color(0.7, 0.7, 0.7))
+				return
+		fires.append([at, now() + Throwable.FIRE_TIME, thrower])
+		game.add_fire(at)
 	elif kind == Strike.FLASH:
 		game.on_flash(at)
 		if multiplayer.is_server():
@@ -832,6 +846,40 @@ func detonate(kind: int, at: Vector3) -> void:
 func expire_smokes() -> void:
 	var t := now()
 	smokes = smokes.filter(func(c): return c[1] > t)
+	fires = fires.filter(func(f): return f[1] > t)
+
+# Host: every FIRE_TICK, hurt enemies of the thrower standing in a fire.
+func host_burn(delta: float, at := now()) -> void:
+	if fires.is_empty():
+		_burn_left = 0.0
+		return
+	_burn_left -= delta
+	if _burn_left > 0.0:
+		return
+	_burn_left = Throwable.FIRE_TICK
+	var hurt := false
+	for id in strike.teams.keys():
+		var body := game.player_of(id)
+		if body == null or not strike.is_alive(id) or (id != 1 and states.has(id) and states[id][3] != -1):
+			continue
+		var f := Throwable.fire_at(body.global_position, fires.filter(func(x): return x[1] > at))
+		if f.is_empty():
+			continue
+		var before: int = strike.hp[id]
+		if strike.burn(f[2], id, Throwable.FIRE_DAMAGE):
+			_host_kill(f[2], id)
+		hurt = hurt or strike.hp[id] < before
+	if hurt:
+		broadcast_strike(false)
+
+# Host: book a Strike elimination done by `killer`.
+func _host_kill(killer: int, victim: int, head := false) -> void:
+	scores[killer] = scores.get(killer, 0) + 1
+	strike.add_money(killer, Strike.KILL_BONUS)
+	for id in ready_peers:
+		_rpc_kill.rpc_id(id, killer, victim, head)
+	apply_kill(killer, victim, head)
+	host_eject_dead()
 
 # --- health packs ----------------------------------------------------------------
 
@@ -971,14 +1019,8 @@ func host_melee(sender: int, dir: Vector3, at := now()) -> bool:
 			best = planar.length()
 			victim = id
 	if victim != 0:
-		var eliminated := strike.damage(sender, victim, MELEE_DAMAGE)
-		if eliminated:
-			scores[sender] = scores.get(sender, 0) + 1
-			strike.add_money(sender, Strike.KILL_BONUS)
-			for id in ready_peers:
-				_rpc_kill.rpc_id(id, sender, victim, false)
-			apply_kill(sender, victim, false)
-			host_eject_dead()
+		if strike.damage(sender, victim, MELEE_DAMAGE):
+			_host_kill(sender, victim)
 		broadcast_strike(false)
 	for id in ready_peers:
 		_rpc_melee.rpc_id(id, sender, victim)

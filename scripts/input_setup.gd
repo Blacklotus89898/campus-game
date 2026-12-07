@@ -2,7 +2,7 @@ extends Node
 
 const KEYS := {
 	"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D,
-	"run": KEY_SHIFT, "interact": KEY_E, "brake": KEY_SPACE, "scores": KEY_TAB, "jump": KEY_SPACE, "wall": KEY_Q, "use": KEY_F, "team": KEY_T, "mute": KEY_M, "buy1": KEY_1, "buy2": KEY_2, "buy3": KEY_3, "buy4": KEY_4, "buy5": KEY_5, "buy6": KEY_6, "buy7": KEY_7, "throw": KEY_G, "map": KEY_N, "crouch": KEY_CTRL, "melee": KEY_X, "ping": KEY_B,
+	"run": KEY_SHIFT, "interact": KEY_E, "brake": KEY_SPACE, "scores": KEY_TAB, "jump": KEY_SPACE, "wall": KEY_Q, "use": KEY_F, "team": KEY_T, "mute": KEY_M, "buy1": KEY_1, "buy2": KEY_2, "buy3": KEY_3, "buy4": KEY_4, "buy5": KEY_5, "buy6": KEY_6, "buy7": KEY_7, "buy8": KEY_8, "throw": KEY_G, "map": KEY_N, "crouch": KEY_CTRL, "melee": KEY_X, "ping": KEY_B,
 }
 
 # Controller: sticks move and look, triggers aim and shoot. [axis, direction] or a button.

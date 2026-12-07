@@ -109,7 +109,7 @@ func _shop() -> void:
 				break
 	# Spare money: a smoke or a flash.
 	if net.strike.utility.get(id, Strike.NO_UTILITY) == Strike.NO_UTILITY and rng.randf() < 0.7:
-		net.host_buy(id, Strike.BUY_SMOKE if rng.randf() < 0.55 else Strike.BUY_FLASH)
+		net.host_buy(id, Strike.BUY_SMOKE if rng.randf() < 0.45 else (Strike.BUY_FLASH if rng.randf() < 0.6 else Strike.BUY_FIRE))
 
 # A direction that lobs a throwable from `from` to land near `to` (flat ground, 45 degrees at most).
 static func lob_dir(from: Vector3, to: Vector3) -> Vector3:
@@ -206,6 +206,13 @@ func _fight(enemy: Player, delta: float) -> void:
 # Where this bot wants to stand, and whether to hold "use" there.
 func _objective() -> Array:
 	var s := net.strike
+	# Standing in a fire: get out first (straight away from its centre).
+	var burning := Throwable.fire_at(body.global_position, net.fires)
+	if not burning.is_empty():
+		var away := Vector2(body.global_position.x - burning[0].x, body.global_position.z - burning[0].z)
+		if away.length() < 0.1:
+			away = Vector2(1, 0)
+		return [Vector2(burning[0].x, burning[0].z) + away.normalized() * (Throwable.FIRE_RADIUS + 2.0), false]
 	var sites: Array[Vector3] = net.game.sites
 	var attacking: bool = s.teams.get(id, -1) == s.attacker_team()
 	if s.bomb == Strike.PLANTED:

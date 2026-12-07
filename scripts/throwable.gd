@@ -11,6 +11,10 @@ const SMOKE_RADIUS := 5.5
 const SMOKE_TIME := 14.0
 const FLASH_RANGE := 30.0
 const FLASH_TIME := 3.0 # full blindness, looking straight at it up close
+const FIRE_RADIUS := 3.5
+const FIRE_TIME := 7.0
+const FIRE_TICK := 0.5 # s between burns
+const FIRE_DAMAGE := 10 # per tick
 
 # The flight: points every STEP seconds until the fuse ends; it bounces off whatever it hits.
 static func flight(from: Vector3, dir: Vector3, space: PhysicsDirectSpaceState3D, exclude: Array[RID] = []) -> Array[Vector3]:
@@ -43,6 +47,18 @@ static func blind_time(eye: Vector3, look: Vector3, at: Vector3, in_sight: bool)
 	var facing := look.normalized().dot((at - eye).normalized()) if d > 0.01 else 1.0
 	var k := 1.0 if facing > 0.5 else (0.45 if facing > -0.2 else 0.15)
 	return FLASH_TIME * k * (1.0 - d / FLASH_RANGE * 0.6)
+
+# The fire ([centre, ends at, thrower]) that `at` stands in, or [] if none.
+static func fire_at(at: Vector3, fires: Array) -> Array:
+	for f in fires:
+		var centre: Vector3 = f[0]
+		if Vector2(at.x - centre.x, at.z - centre.z).length() < FIRE_RADIUS and absf(at.y - centre.y) < 2.0:
+			return f
+	return []
+
+# A smoke puts out fires it overlaps (and a fire landing in smoke never starts).
+static func doused(fire_centre: Vector3, smoke_centre: Vector3) -> bool:
+	return fire_centre.distance_to(smoke_centre) < SMOKE_RADIUS + FIRE_RADIUS * 0.5
 
 # True if the line from a to b goes through a smoke cloud ([centre, ...] entries).
 static func smoked(a: Vector3, b: Vector3, clouds: Array) -> bool:

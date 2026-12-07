@@ -89,6 +89,7 @@ var pause_panel := SettingsPanel.new()
 var minimap := Minimap.new()
 var sun: DirectionalLight3D
 var smokes: Array = [] # [centre, ends at, node]
+var fire_nodes: Array = [] # [centre, ends at, node]
 var blind_left := 0.0
 var area_ring: MeshInstance3D
 var _area_full: Array = [] # [centre (x, z), radius] of the small play area
@@ -330,7 +331,7 @@ func show_throw(_sender: int, kind: int, points: Array) -> void:
 	mesh.radius = 0.15
 	mesh.height = 0.3
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.5, 0.5, 0.5) if kind == Strike.SMOKE else Color(1, 1, 0.7)
+	material.albedo_color = [Color.WHITE, Color(0.5, 0.5, 0.5), Color(1, 1, 0.7), Color(1, 0.4, 0.1)][clampi(kind, 0, 3)]
 	mesh.material = material
 	ball.mesh = mesh
 	add_child(ball)
@@ -341,7 +342,7 @@ func show_throw(_sender: int, kind: int, points: Array) -> void:
 	var at: Vector3 = points[points.size() - 1]
 	tween.tween_callback(func():
 		ball.queue_free()
-		net.detonate(kind, at))
+		net.detonate(kind, at, _sender))
 
 func add_smoke(at: Vector3) -> void:
 	var cloud := Node3D.new()
@@ -366,6 +367,50 @@ func add_smoke(at: Vector3) -> void:
 	cloud.global_position = at
 	smokes.append([at, NetSession.now() + Throwable.SMOKE_TIME, cloud])
 
+func add_fire(at: Vector3) -> void:
+	var root := Node3D.new()
+	var glow := StandardMaterial3D.new()
+	glow.albedo_color = Color(1, 0.35, 0.05)
+	glow.emission_enabled = true
+	glow.emission = Color(1, 0.4, 0.05)
+	glow.emission_energy_multiplier = 2.0
+	var disc := MeshInstance3D.new()
+	var dm := CylinderMesh.new()
+	dm.top_radius = Throwable.FIRE_RADIUS
+	dm.bottom_radius = Throwable.FIRE_RADIUS
+	dm.height = 0.08
+	var floor_mat := glow.duplicate()
+	floor_mat.albedo_color = Color(0.9, 0.25, 0.05, 0.55)
+	floor_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.material = floor_mat
+	disc.mesh = dm
+	disc.position.y = 0.06
+	root.add_child(disc)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(at)
+	for i in 10:
+		var flame := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = rng.randf_range(0.3, 0.6)
+		cone.height = rng.randf_range(0.8, 1.6)
+		cone.material = glow
+		flame.mesh = cone
+		var a := rng.randf() * TAU
+		var r := sqrt(rng.randf()) * (Throwable.FIRE_RADIUS - 0.5)
+		flame.position = Vector3(cos(a) * r, cone.height / 2.0, sin(a) * r)
+		root.add_child(flame)
+	add_child(root)
+	root.global_position = at
+	fire_nodes.append([at, NetSession.now() + Throwable.FIRE_TIME, root])
+	sfx.play("boom", Sfx.volume_for(player.global_position.distance_to(at)) - 6.0)
+
+func douse_fires(smoke_at: Vector3) -> void:
+	for f in fire_nodes:
+		if Throwable.doused(f[0], smoke_at) and is_instance_valid(f[2]):
+			f[2].queue_free()
+	fire_nodes = fire_nodes.filter(func(f): return not Throwable.doused(f[0], smoke_at))
+
 func on_flash(at: Vector3) -> void:
 	var eye := camera.global_position
 	var query := PhysicsRayQueryParameters3D.create(eye, at)
@@ -383,6 +428,12 @@ func _tick_effects(delta: float) -> void:
 		if cloud[1] <= t and is_instance_valid(cloud[2]):
 			cloud[2].queue_free()
 	smokes = smokes.filter(func(c): return c[1] > t)
+	for f in fire_nodes:
+		if f[1] <= t and is_instance_valid(f[2]):
+			f[2].queue_free()
+		elif is_instance_valid(f[2]): # flicker
+			f[2].scale.y = 0.85 + 0.15 * sin(t * 13.0 + f[0].x)
+	fire_nodes = fire_nodes.filter(func(f): return f[1] > t)
 	net.expire_smokes()
 	if blind_left > 0.0:
 		blind_left = maxf(blind_left - delta, 0.0)
@@ -660,6 +711,11 @@ func on_round(fresh: bool) -> void:
 				cloud[2].queue_free()
 		smokes.clear()
 		net.smokes.clear()
+		for f in fire_nodes:
+			if is_instance_valid(f[2]):
+				f[2].queue_free()
+		fire_nodes.clear()
+		net.fires.clear()
 		blind_left = 0.0
 		hopper = Paint.Hopper.new(_my_weapon())
 		for p in [player] + remotes.values():
@@ -807,7 +863,7 @@ func hill_spots() -> Array[Vector3]:
 static func help_text(strike: bool) -> String:
 	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    "
 	if strike:
-		keys += "Q wall    F plant/defuse    G throw    1-7 buy    V radio    X knife    B ping    Ctrl crouch    "
+		keys += "Q wall    F plant/defuse    G throw    1-8 buy    V radio    X knife    B ping    Ctrl crouch    "
 	else:
 		keys += "1-5 weapon    "
 	return keys + "Tab scores    N map    Enter chat    Esc settings + keys"
@@ -897,6 +953,7 @@ func strike_status_text() -> String:
 			menu.append("%d %s%s" % [i + 1, Weapon.TABLE[i].name, "" if Weapon.TABLE[i].price == 0 else " $" + str(Weapon.TABLE[i].price)])
 		menu.append("%d Smoke $%d" % [Strike.BUY_SMOKE + 1, Strike.UTILITY_PRICES[Strike.SMOKE]])
 		menu.append("%d Flash $%d" % [Strike.BUY_FLASH + 1, Strike.UTILITY_PRICES[Strike.FLASH]])
+		menu.append("%d Fire $%d" % [Strike.BUY_FIRE + 1, Strike.UTILITY_PRICES[Strike.FIRE]])
 		line += "\nBUY: " + "   ".join(menu)
 	if s.bomb == Strike.PLANTED:
 		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
@@ -1286,7 +1343,7 @@ func _physics_process(delta: float) -> void:
 	if want_use != _using:
 		_using = want_use
 		net.request_use(want_use)
-	for i in 7:
+	for i in 8:
 		if Input.is_action_just_pressed("buy%d" % (i + 1)) and keys and not radio_open and _radio_block == 0.0:
 			if net.strike_mode or i < Weapon.TABLE.size():
 				net.request_buy(i)
