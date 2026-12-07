@@ -199,6 +199,9 @@ func _add_light_and_hud() -> void:
 	hud.add_child(scoreboard)
 	add_child(sfx)
 	player.jumped.connect(func(): sfx.play("jump"))
+	player.dashed.connect(func():
+		sfx.play("jump")
+		camera.kick_fov(8.0))
 	player.mantled.connect(func(): sfx.play("step"))
 	scope.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -896,7 +899,7 @@ func hill_spots() -> Array[Vector3]:
 
 # The key line at the top: Strike keys only in Strike.
 static func help_text(strike: bool, guns := false) -> String:
-	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    "
+	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    C dash    "
 	if strike:
 		keys += "Q wall    F plant/defuse    G throw    1-8 buy    V radio    X knife    B ping    Ctrl crouch    "
 	else:

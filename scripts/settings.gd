@@ -8,7 +8,7 @@ const REBINDABLE: Array = [
 	["forward", "Forward"], ["back", "Back"], ["left", "Left"], ["right", "Right"],
 	["run", "Run / drift"], ["jump", "Jump"], ["brake", "Brake"], ["interact", "Enter / exit car"],
 	["use", "Plant / defuse"], ["wall", "Drop wall"], ["throw", "Throw smoke / flash"], ["team", "Switch team"],
-	["scores", "Scoreboard"], ["mute", "Mute"], ["map", "Big map"], ["crouch", "Crouch (hold)"], ["melee", "Knife"], ["ping", "Ping"],
+	["scores", "Scoreboard"], ["mute", "Mute"], ["map", "Big map"], ["crouch", "Crouch (hold)"], ["melee", "Knife"], ["ping", "Ping"], ["dash", "Dash (+ Space: up)"],
 ]
 
 static var file := PATH # tests point this elsewhere so they never touch the player's settings

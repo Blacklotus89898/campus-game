@@ -17,6 +17,13 @@ const MANTLE_MIN := 0.45
 const MANTLE_TIME := 0.32
 const CROUCH_HEIGHT := 1.1
 const CROUCH_SPEED := 0.55 # times walking speed
+const DASH_FAR := 7.0 # metres along the ground
+const DASH_TIME := 0.3
+const DASH_UP := 4.0 # metres up when jump is held (and half as far along)
+const DASH_WAIT := 2.0 # seconds before the next one
+const NO_DASH := 0
+const DASH := 1
+const DASH_HIGH := 2
 const HEAD_LINE := 0.78 # the top 22 % of the body counts as the head
 
 signal jumped
@@ -43,6 +50,10 @@ var _coyote := 0.0
 var _ground_y := 0.0 # height of the last floor stood on: the climb limit counts from here
 var _buffer := 0.0
 var mantle_left := 0.0 # > 0 while pulling up onto a ledge
+var dash_left := 0.0 # > 0 while dashing
+var dash_wait := 0.0 # until the next dash may start
+var _dash_vel := Vector2.ZERO
+signal dashed
 var _mantle_from := Vector3.ZERO
 var _mantle_to := Vector3.ZERO
 signal mantled
@@ -101,7 +112,10 @@ func _physics_process(delta: float) -> void:
 		if Chat.typing:
 			step(Vector2.ZERO, false, delta)
 		else:
-			step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"), Input.is_action_pressed("jump"), Input.is_action_pressed("crouch"))
+			var dash_kind := NO_DASH
+			if Input.is_action_just_pressed("dash"):
+				dash_kind = DASH_HIGH if Input.is_action_pressed("jump") else DASH
+			step(Input.get_vector("left", "right", "forward", "back"), Input.is_action_pressed("run"), delta, Input.is_action_just_pressed("jump"), Input.is_action_pressed("jump"), Input.is_action_pressed("crouch"), dash_kind)
 
 # A position from the network: remembered, and drawn smoothly a moment later.
 func push_net(pos: Vector3, yaw: float) -> void:
@@ -168,12 +182,22 @@ func tick(delta: float) -> void:
 		body_material.albedo_color = own_color
 
 # jump: pressed this step. jump_held: still held (let go early for a short hop).
-func step(input: Vector2, running: bool, delta: float, jump := false, jump_held := true, crouch := false) -> void:
+func step(input: Vector2, running: bool, delta: float, jump := false, jump_held := true, crouch := false, dash := NO_DASH) -> void:
 	tick(delta)
 	if not puppet:
 		set_crouch(crouch)
 	if mantle_left > 0.0:
 		_mantle_step(delta)
+		return
+	dash_wait = maxf(dash_wait - delta, 0.0)
+	if dash != NO_DASH:
+		try_dash(input, dash == DASH_HIGH)
+	if dash_left > 0.0:
+		dash_left -= delta
+		velocity.x = _dash_vel.x
+		velocity.z = _dash_vel.y
+		velocity.y -= (FALL_GRAVITY if velocity.y < 0.0 else GRAVITY) * delta
+		move_and_slide()
 		return
 	if frozen:
 		input = Vector2.ZERO
@@ -214,6 +238,24 @@ func step(input: Vector2, running: bool, delta: float, jump := false, jump_held 
 		_coyote = 0.0
 		jumped.emit()
 	move_and_slide()
+
+# A quick burst along the stick (or straight ahead), upward if `high`. Once every DASH_WAIT, in the air too.
+func try_dash(input: Vector2, high: bool) -> bool:
+	if dash_wait > 0.0 or crouching or frozen or stun_left > 0.0 or mantle_left > 0.0:
+		return false
+	var dir := Vector2(input.x, input.y).limit_length(1.0)
+	if dir.length() < 0.2:
+		dir = Vector2(0, -1)
+	var world := Vector3(dir.x, 0, dir.y).rotated(Vector3.UP, view_yaw)
+	var flat := Vector2(world.x, world.z).normalized()
+	var far := DASH_FAR * (0.5 if high else 1.0)
+	_dash_vel = flat * far / DASH_TIME
+	dash_left = DASH_TIME
+	dash_wait = DASH_WAIT
+	velocity.y = sqrt(2.0 * GRAVITY * DASH_UP) if high else maxf(velocity.y, 0.0)
+	_buffer = 0.0
+	dashed.emit()
+	return true
 
 # Is there a ledge we can pull up onto, straight ahead? If so, start climbing.
 func try_mantle(dir: Vector2) -> bool:
