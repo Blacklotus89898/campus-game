@@ -173,6 +173,14 @@ func rammed(driver_color: Color, impulse: Vector3, hard: bool) -> void:
 		stun_left = Paint.RAM_STUN
 		body_material.albedo_color = driver_color
 
+# Thrown by a spell: along the ground (fades like a car hit) and up.
+# No slow: a thrown player can cast again at once.
+func pop(impulse: Vector3, color: Color) -> void:
+	body_material.albedo_color = color
+	knock = Vector3(impulse.x, 0.0, impulse.z)
+	if not puppet:
+		velocity.y = maxf(velocity.y, impulse.y)
+
 func tick(delta: float) -> void:
 	var was_hit := slow_left > 0.0 or stun_left > 0.0
 	slow_left = maxf(slow_left - delta, 0.0)

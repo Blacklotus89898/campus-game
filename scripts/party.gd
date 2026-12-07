@@ -9,7 +9,8 @@ const PAINT := 0
 const HILL := 1
 const TAG := 2
 const GUNS := 3
-const NAMES: Array[String] = ["Paintball", "King of the hill", "Tag", "Gun game"]
+const MAGIC := 4
+const NAMES: Array[String] = ["Paintball", "King of the hill", "Tag", "Gun game", "Magic"]
 const LADDER: Array[int] = [Weapon.RAPID, Weapon.SCATTER, Weapon.BURST, Weapon.SNIPER, Weapon.PISTOL]
 const HITS_PER_GUN := 2
 const GUN_WIN := 10 # LADDER.size() * HITS_PER_GUN
@@ -33,6 +34,8 @@ static func parse(text: String) -> int:
 			return TAG
 		"gun", "guns", "gungame", "gun game":
 			return GUNS
+		"magic", "staff", "spells":
+			return MAGIC
 	return PAINT
 
 # Gun game: the weapon for this many points.
@@ -114,7 +117,7 @@ func to_array() -> Array:
 func from_array(a: Array) -> void:
 	if a.size() < 4:
 		return
-	mode = clampi(int(a[0]), PAINT, GUNS)
+	mode = clampi(int(a[0]), PAINT, MAGIC)
 	hill_index = int(a[1])
 	hill_left = float(a[2])
 	it = int(a[3])

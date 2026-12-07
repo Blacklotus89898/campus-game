@@ -479,6 +479,8 @@ func _tick_round(delta: float) -> void:
 		host_new_round()
 	elif entered == Round.ENDED:
 		broadcast_round(false)
+	elif round.phase == Round.RUNNING and party.mode == Party.MAGIC:
+		host_tick_spells()
 	elif round.phase == Round.RUNNING and party.mode != Party.PAINT:
 		host_party_tick(delta)
 	else:
@@ -540,6 +542,8 @@ func broadcast_round(fresh: bool) -> void:
 # Host: scores and paint reset, everyone on foot goes to their own start spot.
 func host_new_round() -> void:
 	scores = {}
+	spells.clear()
+	spell_ready.clear()
 	hoppers.clear()
 	gate = Paint.ScoreGate.new()
 	nudge_gate = Paint.ScoreGate.new()
@@ -778,13 +782,15 @@ func weapon_of(id: int) -> int:
 		return strike.weapon.get(id, Weapon.PISTOL)
 	if party.mode == Party.GUNS:
 		return Party.gun_for(scores.get(id, 0)) # every peer knows the scores
+	if party.mode == Party.MAGIC:
+		return Weapon.STAFF
 	return free_weapons.get(id, Weapon.PISTOL)
 
 func host_buy(sender: int, want: int) -> bool:
 	if sender != 1 and not ready_peers.has(sender) and not bots.has(sender):
 		return false
 	if not strike_mode:
-		if party.mode == Party.GUNS or not Weapon.valid(want) or free_weapons.get(sender, Weapon.PISTOL) == want:
+		if party.mode == Party.GUNS or party.mode == Party.MAGIC or not Weapon.valid(want) or free_weapons.get(sender, Weapon.PISTOL) == want:
 			return false
 		free_weapons[sender] = want
 		hoppers.erase(sender)
@@ -1274,7 +1280,7 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 				broadcast_party()
 		elif gate.try_score(victim, at):
 			scored_victims[victim] = true
-			if party.mode == Party.PAINT or party.mode == Party.GUNS:
+			if party.mode == Party.PAINT or party.mode == Party.GUNS or party.mode == Party.MAGIC:
 				scores[sender] = scores.get(sender, 0) + 1
 			if party.mode == Party.GUNS:
 				_host_gun_level(sender)
@@ -1295,7 +1301,7 @@ func _rpc_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: i
 func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: int, head := false) -> void:
 	scores[shooter] = score
 	game.on_shot_heard(shooter, victim, head)
-	game.show_shot(shooter, to, Paint.TRACER_COLOR)
+	game.show_shot(shooter, to, Magic.BOLT_COLOR if party.mode == Party.MAGIC and not strike_mode else Paint.TRACER_COLOR)
 	if victim != 0:
 		game.add_puff(to, Paint.HIT_COLOR)
 		var target := game.player_of(victim)
@@ -1305,6 +1311,89 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 			game.on_local_hit(Paint.HIT_COLOR)
 	else:
 		game.add_splat(to, normal, Paint.HOLE_COLOR)
+
+# --- magic (free mode) ---------------------------------------------------------
+
+var spells: Array = [] # host: [kind, centre, caster, goes off at]
+var spell_ready: Dictionary = {} # host: "id:kind" -> time the spell may be cast again
+
+func request_spell(kind: int, eye: Vector3, dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_spell(1, kind, eye, dir)
+	elif is_online():
+		_rpc_cast.rpc_id(1, kind, eye, dir)
+
+@rpc("any_peer", "reliable")
+func _rpc_cast(kind: int, eye: Vector3, dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_spell(multiplayer.get_remote_sender_id(), kind, eye, dir)
+
+func host_spell(sender: int, kind: int, eye: Vector3, dir: Vector3, at := now()) -> bool:
+	if strike_mode or party.mode != Party.MAGIC or round.phase != Round.RUNNING or (kind != Magic.FIREBALL and kind != Magic.BLAST):
+		return false
+	if (sender != 1 and not ready_peers.has(sender)) or not _on_foot(sender) or not eye.is_finite() or not dir.is_finite() or dir.length() < 0.1:
+		return false
+	var caster := game.player_of(sender)
+	if caster == null or not caster.can_shoot() or eye.distance_to(_pos_of(sender) + Vector3.UP * 1.4) > 3.0:
+		return false
+	var key := "%d:%d" % [sender, kind]
+	if at < spell_ready.get(key, -INF):
+		return false
+	spell_ready[key] = at + Magic.WAIT[kind]
+	var query := PhysicsRayQueryParameters3D.create(eye, eye + dir.normalized() * Magic.REACH[kind])
+	query.exclude = [caster.get_rid()]
+	var land := Magic.landing(kind, eye, dir, game.get_world_3d().direct_space_state.intersect_ray(query))
+	spells.append([kind, land[0], sender, at + land[1]])
+	for id in ready_peers:
+		_rpc_spell.rpc_id(id, kind, sender, eye, land[0], land[1])
+	apply_spell(kind, sender, eye, land[0], land[1])
+	return true
+
+@rpc("authority", "reliable")
+func _rpc_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float) -> void:
+	apply_spell(kind, caster, from, to, delay)
+
+func apply_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float) -> void:
+	game.show_spell(kind, caster, from, to, delay)
+
+# Host: spells whose time has come go off.
+func host_tick_spells(at := now()) -> void:
+	for spell in spells.duplicate():
+		if at < spell[3]:
+			continue
+		spells.erase(spell)
+		var kind: int = spell[0]
+		var center: Vector3 = spell[1]
+		var caster: int = spell[2]
+		var positions := {}
+		for id in names:
+			if id != caster and _on_foot(id):
+				var p := _pos_of(id)
+				if p.is_finite():
+					positions[id] = p
+		var hits: Array = []
+		for victim in Magic.caught(kind, center, positions):
+			if gate.try_score(victim, at):
+				scores[caster] = scores.get(caster, 0) + 1
+			hits.append([victim, Magic.push(kind, center, positions[victim])])
+		for id in ready_peers:
+			_rpc_burst.rpc_id(id, kind, caster, center, hits, scores.get(caster, 0))
+		apply_burst(kind, caster, center, hits, scores.get(caster, 0))
+
+@rpc("authority", "reliable")
+func _rpc_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int) -> void:
+	apply_burst(kind, caster, center, hits, score)
+
+func apply_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int) -> void:
+	scores[caster] = score
+	game.show_burst(kind, center)
+	for hit in hits:
+		var victim: int = hit[0]
+		var target := game.player_of(victim)
+		if target != null:
+			target.pop(hit[1], Magic.COLORS[kind])
+		if victim == multiplayer.get_unique_id():
+			game.on_local_hit(Magic.COLORS[kind])
 
 # Host: cars driven fast enough hit walkers. Called every physics frame.
 func host_check_rams(at := now()) -> void:

@@ -1,7 +1,7 @@
 class_name Main
 extends Node
 
-const VERSION := "0.25.0"
+const VERSION := "0.26.0"
 ## Menu and game lifecycle.
 
 var game: Game
@@ -154,7 +154,7 @@ func pick_color(i: int) -> void:
 	for b in color_buttons.size():
 		color_buttons[b].text = "OK" if b == color_index else ""
 
-# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --strike  --zombies  --team=blue|orange  --mode=hill|tag  --small  --bots=N  --report=seconds
+# Options after "--": --host[=port]  --join=address[:port]  --name=X  --color=N  --strike  --zombies  --team=blue|orange  --mode=hill|tag|guns|magic  --small  --bots=N  --report=seconds
 # --report prints the connection status after that many seconds and quits (for testing).
 func _run_command_line(args: PackedStringArray) -> void:
 	var options := {}

@@ -7,6 +7,8 @@ const RAPID := 1
 const SCATTER := 2
 const BURST := 3
 const SNIPER := 4
+const STAFF := 9 # Magic mode only: not in TABLE, so never bought
+const STAFF_DEF := {"name": "Staff", "cooldown": 0.55, "mag": 3, "refill": 1.1, "damage": 34, "pellets": 1, "spread": 0.002, "move_spread": 0.01, "price": 0}
 # spread / move_spread are cone sizes (tan of the angle); damage is per pellet.
 # Optional: burst (shots per trigger pull) + burst_gap (s between bursts); aim_spread (spread while aiming,
 # instead of half); zoom (degrees of field of view taken off while aiming).
@@ -34,6 +36,8 @@ static func valid(id: int) -> bool:
 	return id >= 0 and id < TABLE.size()
 
 static func get_def(id: int) -> Dictionary:
+	if id == STAFF:
+		return STAFF_DEF
 	return TABLE[id if valid(id) else PISTOL]
 
 # `dir` bent by a random amount inside a cone of size `spread`.
