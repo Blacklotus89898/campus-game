@@ -3,7 +3,7 @@ extends Node
 # Sounds made in code: no audio files. Each kind is a short tone or noise burst.
 
 const RATE := 22050
-const KINDS := ["shot", "hit", "kill", "beep", "round", "win", "defuse", "jump", "boom", "step", "skid", "throw", "pickup", "head"]
+const KINDS := ["shot", "hit", "kill", "beep", "round", "win", "defuse", "jump", "boom", "step", "skid", "throw", "pickup", "head", "stab"]
 const MUSIC_DB := -18.0
 
 var players: Dictionary = {}
@@ -27,6 +27,7 @@ static func make(kind: String) -> AudioStreamWAV:
 		"throw": [0.12, 600.0, 250.0, true],
 		"pickup": [0.15, 800.0, 1600.0, false],
 		"head": [0.14, 2400.0, 1300.0, false],
+		"stab": [0.1, 500.0, 120.0, true],
 	}
 	var spec: Array = table[kind]
 	var length: float = spec[0]

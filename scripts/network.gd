@@ -277,7 +277,7 @@ func remember_departed(id: int) -> void:
 		keep.team = strike.teams[id]
 		keep.money = strike.money.get(id, Strike.START_MONEY)
 		keep.weapon = strike.weapon.get(id, Weapon.PISTOL)
-		keep.stats = strike.stats.get(id, [0, 0, 0, 0]).duplicate()
+		keep.stats = strike.stats.get(id, [0, 0, 0, 0, 0, 0]).duplicate()
 	departed[names[id]] = keep
 
 func take_departed(player_name: String) -> Dictionary:
@@ -594,6 +594,8 @@ func _rpc_kill(killer: int, victim: int, head := false) -> void:
 	apply_kill(killer, victim, head)
 
 func apply_kill(killer: int, victim: int, head := false) -> void:
+	if victim == multiplayer.get_unique_id():
+		game.on_killed_by(killer, names.get(killer, "?"))
 	game.add_feed("%s %s %s" % [names.get(killer, "?"), "[head]>" if head else ">", names.get(victim, "?")], killer == multiplayer.get_unique_id())
 
 # --- strike mode ---------------------------------------------------------------
@@ -922,6 +924,112 @@ func apply_chat(sender: int, text: String, team: bool) -> void:
 	var who: String = names.get(sender, local_name if sender == multiplayer.get_unique_id() else "?")
 	game.add_chat(("[TEAM] " if team else "") + who + ": " + text)
 
+# --- knife and map pings ------------------------------------------------------------
+
+const MELEE_RANGE := 2.4
+const MELEE_DAMAGE := 40
+const MELEE_GAP := 0.7
+const MARK_GAP := 1.0
+const MARK_REACH := 400.0
+var last_melee := {} # id -> time
+var last_mark := {}
+
+func request_melee(dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_melee(1, dir)
+	elif is_online():
+		_rpc_melee_send.rpc_id(1, dir)
+
+@rpc("any_peer", "reliable")
+func _rpc_melee_send(dir: Vector3) -> void:
+	if multiplayer.is_server():
+		host_melee(multiplayer.get_remote_sender_id(), dir)
+
+# Host: a knife swing (Strike only). Hits the nearest enemy within reach, in front.
+func host_melee(sender: int, dir: Vector3, at := now()) -> bool:
+	if not strike_mode or strike.phase != Strike.LIVE or not strike.is_alive(sender):
+		return false
+	var shooter := game.player_of(sender)
+	if shooter == null or (sender != 1 and not ready_peers.has(sender)) or not shooter.can_shoot() or not dir.is_finite():
+		return false
+	var on_foot: bool = game.local_car == null if sender == 1 else (states.has(sender) and states[sender][3] == -1)
+	var flat := Vector3(dir.x, 0.0, dir.z)
+	if not on_foot or flat.length() < 0.1 or at - last_melee.get(sender, -999.0) < MELEE_GAP:
+		return false
+	flat = flat.normalized()
+	last_melee[sender] = at
+	var where: Vector3 = shooter.global_position
+	var victim := 0
+	var best := MELEE_RANGE + 1.0
+	for id in strike.teams:
+		var body := game.player_of(id)
+		if id == sender or body == null or strike.teams[id] == strike.teams[sender] or not strike.is_alive(id):
+			continue
+		var d: Vector3 = body.global_position - where
+		var planar := Vector3(d.x, 0.0, d.z)
+		if planar.length() <= MELEE_RANGE and absf(d.y) < 1.5 and (planar.length() < 0.3 or planar.normalized().dot(flat) > 0.5) and planar.length() < best:
+			best = planar.length()
+			victim = id
+	if victim != 0:
+		var eliminated := strike.damage(sender, victim, MELEE_DAMAGE)
+		if eliminated:
+			scores[sender] = scores.get(sender, 0) + 1
+			strike.add_money(sender, Strike.KILL_BONUS)
+			for id in ready_peers:
+				_rpc_kill.rpc_id(id, sender, victim, false)
+			apply_kill(sender, victim, false)
+			host_eject_dead()
+		broadcast_strike(false)
+	for id in ready_peers:
+		_rpc_melee.rpc_id(id, sender, victim)
+	game.on_melee(sender, victim)
+	return true
+
+@rpc("authority", "reliable")
+func _rpc_melee(sender: int, victim: int) -> void:
+	game.on_melee(sender, victim)
+
+func request_mark(pos: Vector3) -> void:
+	if multiplayer.is_server():
+		host_mark(1, pos)
+	elif is_online():
+		_rpc_mark_send.rpc_id(1, pos)
+
+@rpc("any_peer", "reliable")
+func _rpc_mark_send(pos: Vector3) -> void:
+	if multiplayer.is_server():
+		host_mark(multiplayer.get_remote_sender_id(), pos)
+
+# Host: a ping on the map. In Strike only the sender's team sees it.
+func host_mark(sender: int, pos: Vector3, at := now()) -> bool:
+	if sender != 1 and not ready_peers.has(sender):
+		return false
+	if not pos.is_finite() or at - last_mark.get(sender, -999.0) < MARK_GAP:
+		return false
+	if strike_mode and (not strike.teams.has(sender) or not strike.is_alive(sender)):
+		return false
+	var shooter := game.player_of(sender)
+	var where: Vector3 = shooter.global_position if shooter != null else Vector3.ZERO
+	if sender != 1 and states.has(sender):
+		where = states[sender][1]
+	if where.distance_to(pos) > MARK_REACH:
+		return false
+	last_mark[sender] = at
+	for id in ready_peers:
+		if strike_mode and strike.teams.get(id, -1) != strike.teams[sender]:
+			continue
+		_rpc_mark.rpc_id(id, sender, pos)
+	if not strike_mode or strike.teams.get(1, -1) == strike.teams[sender]:
+		apply_mark(sender, pos)
+	return true
+
+@rpc("authority", "reliable")
+func _rpc_mark(sender: int, pos: Vector3) -> void:
+	apply_mark(sender, pos)
+
+func apply_mark(sender: int, pos: Vector3) -> void:
+	game.add_ping(names.get(sender, local_name if sender == multiplayer.get_unique_id() else "?"), pos)
+
 # --- walls ---------------------------------------------------------------------
 
 func request_wall(pos: Vector3, yaw: float) -> void:
@@ -1089,7 +1197,7 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 			var before: int = strike.hp.get(victim, 0)
 			var heads: int = head_hits.get(victim, 0)
 			var dealt := int(def.damage) * (int(pellet_hits[victim]) + int(heads * (Paint.HEAD_MULT - 1.0)))
-			var eliminated := strike.damage(sender, victim, dealt)
+			var eliminated := strike.damage(sender, victim, dealt, heads > 0)
 			if strike.hp.get(victim, 0) < before:
 				scored_victims[victim] = true
 			if eliminated:

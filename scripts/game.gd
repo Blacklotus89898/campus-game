@@ -67,6 +67,10 @@ var pack_spots: Array[Vector3] = []
 var pack_nodes: Array[MeshInstance3D] = []
 var cover_plan: Array = []
 var spectate_index := 0
+var killer_id := 0
+var kill_cam_left := 0.0 # after a death: watch the killer for a moment
+var pings: Array = [] # [position, name, seconds left, Label3D]
+const PING_TIME := 8.0
 var chat_edit := LineEdit.new()
 var chat_log := Label.new()
 var chat_lines: Array = [] # [time, text]
@@ -269,6 +273,8 @@ func minimap_blips() -> Array:
 	if not strike and net.party.mode == Party.HILL and not hill_spots().is_empty():
 		var hill: Vector3 = hill_spots()[net.party.hill_index % hill_spots().size()]
 		out.append({pos = Vector2(hill.x, hill.z), kind = "ring", size = Party.HILL_RADIUS, color = Color(0.2, 1.0, 0.3)})
+	for ping in pings:
+		out.append({pos = Vector2(ping[0].x, ping[0].z), kind = "text", text = "!", color = Color(1, 0.85, 0.1)})
 	for id in remotes:
 		var p: Player = remotes[id]
 		if strike:
@@ -702,6 +708,8 @@ func on_strike(fresh: bool) -> void:
 # Who an eliminated player watches: living teammates first, then anyone alive. Click to switch.
 func _spectate_target(s: Strike) -> Node3D:
 	var me := multiplayer.get_unique_id()
+	if kill_cam_left > 0.0 and killer_id != me and s.is_alive(killer_id) and player_of(killer_id) != null:
+		return player_of(killer_id)
 	var mates: Array = []
 	var others: Array = []
 	for id in s.teams:
@@ -714,9 +722,63 @@ func _spectate_target(s: Strike) -> Node3D:
 		return player
 	return player_of(pool[spectate_index % pool.size()])
 
+func on_killed_by(killer: int, killer_name: String) -> void:
+	killer_id = killer
+	kill_cam_left = 3.0
+	notify("Killed by %s" % killer_name)
+
+func on_melee(shooter: int, victim: int) -> void:
+	var me := multiplayer.get_unique_id()
+	var from_player := player_of(shooter)
+	var far := 0.0 if from_player == null or shooter == me else player.global_position.distance_to(from_player.global_position)
+	sfx.play("stab", Sfx.volume_for(far))
+	if victim != 0 and (shooter == me or victim == me):
+		sfx.play("hit")
+		if shooter == me:
+			marker.text = "x"
+			marker.modulate = Color.WHITE
+			marker.visible = true
+			marker_left = 0.2
+
+# A map ping: a floating mark and a dot on the minimap for a few seconds.
+func add_ping(who: String, pos: Vector3) -> void:
+	var label := Label3D.new()
+	label.text = "! " + who
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	label.pixel_size = 0.02
+	label.modulate = Color(1, 0.85, 0.1)
+	label.position = pos + Vector3.UP * 2.0
+	add_child(label)
+	pings.append([pos, who, PING_TIME, label])
+	while pings.size() > 6:
+		var old: Array = pings.pop_front()
+		old[3].queue_free()
+	sfx.play("beep")
+
+func try_mark() -> void:
+	var from := camera.global_position
+	var query := PhysicsRayQueryParameters3D.create(from, from - camera.global_transform.basis.z * 300.0)
+	query.exclude = [player.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		net.request_mark(hit.position)
+
+func _tick_pings(delta: float) -> void:
+	for ping in pings.duplicate():
+		ping[2] -= delta
+		if ping[2] <= 0.0:
+			ping[3].queue_free()
+			pings.erase(ping)
+	if kill_cam_left > 0.0:
+		kill_cam_left -= delta
+		if kill_cam_left <= 0.0 and net.strike_mode and not net.strike.is_alive(multiplayer.get_unique_id()) and local_car == null:
+			camera.target = _spectate_target(net.strike)
+
 func cycle_spectate() -> void:
 	if not net.strike_mode or net.strike.is_alive(multiplayer.get_unique_id()):
 		return
+	kill_cam_left = 0.0
 	spectate_index += 1
 	camera.target = _spectate_target(net.strike)
 
@@ -745,7 +807,7 @@ func hill_spots() -> Array[Vector3]:
 static func help_text(strike: bool) -> String:
 	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    "
 	if strike:
-		keys += "Q wall    F plant/defuse    G throw    1-7 buy    V radio    "
+		keys += "Q wall    F plant/defuse    G throw    1-7 buy    V radio    X knife    B ping    Ctrl crouch    "
 	else:
 		keys += "1-5 weapon    "
 	return keys + "Tab scores    N map    Enter chat    Esc settings + keys"
@@ -863,14 +925,21 @@ func strike_scoreboard_text() -> String:
 				ids.append(id)
 		ids.sort_custom(func(a, b): return net.scores.get(a, 0) > net.scores.get(b, 0) or (net.scores.get(a, 0) == net.scores.get(b, 0) and a < b))
 		for id in ids:
-			var st: Array = s.stats.get(id, [0, 0, 0, 0])
+			var st: Array = s.stats.get(id, [0, 0, 0, 0, 0, 0])
 			var extra := ""
+			if st.size() > 4 and st[4] > 0:
+				extra += "  dmg %d" % st[4]
+			if st.size() > 5 and st[5] > 0:
+				extra += "  heads %d" % st[5]
 			if st[2] > 0:
 				extra += "  plants %d" % st[2]
 			if st[3] > 0:
 				extra += "  defuses %d" % st[3]
 			out.append("  %s   %d / %d%s%s" % [net.names.get(id, "You"), st[0], st[1], extra, "" if s.is_alive(id) or s.phase != Strike.LIVE else "  (out)"])
 	out.append("(kills / deaths)")
+	var top := s.top_damage()
+	if top[0] != 0:
+		out.append("Most damage: %s (%d)" % [net.names.get(top[0], "You"), top[1]])
 	if s.match_over:
 		var best := s.mvp()
 		if best != 0:
@@ -934,7 +1003,7 @@ func _tick_sounds(delta: float) -> void:
 		var was: Vector3 = _last_pos.get(id, p.global_position)
 		_last_pos[id] = p.global_position
 		var speed := Vector2(p.global_position.x - was.x, p.global_position.z - was.z).length() / maxf(delta, 0.001)
-		if not p.visible or speed < 2.0 or speed > 20.0 or (p == player and not p.is_on_floor()):
+		if not p.visible or p.crouching or speed < 2.0 or speed > 20.0 or (p == player and not p.is_on_floor()):
 			_step_left[id] = 0.0
 			continue
 		_step_left[id] = _step_left.get(id, 0.0) - delta
@@ -1162,6 +1231,7 @@ func _tick_tips(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	marker_left = maxf(marker_left - delta, 0.0)
 	marker.visible = marker_left > 0.0
+	_tick_pings(delta)
 	feed_left = maxf(feed_left - delta, 0.0)
 	if feed_left == 0.0 and not feed_lines.is_empty():
 		feed_lines.clear()
@@ -1224,6 +1294,10 @@ func _physics_process(delta: float) -> void:
 		place_wall()
 	if keys and Input.is_action_just_pressed("throw"):
 		try_throw()
+	if keys and local_car == null and Input.is_action_just_pressed("melee"):
+		net.request_melee(-camera.global_transform.basis.z)
+	if keys and Input.is_action_just_pressed("ping"):
+		try_mark()
 	if keys and Input.is_action_just_pressed("team") and net.strike_mode:
 		net.request_team(1 - net.strike.teams.get(multiplayer.get_unique_id(), 0))
 	banner.text = banner_text()

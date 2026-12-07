@@ -58,7 +58,7 @@ var bomb := NO_BOMB
 var bomb_left := 0.0
 var bomb_site := -1
 var bomb_pos := Vector3.ZERO # before the plant: where the carrier is, or where it was dropped
-var stats: Dictionary = {} # id -> [kills, deaths, plants, defuses], for the whole match
+var stats: Dictionary = {} # id -> [kills, deaths, plants, defuses, damage, headshot kills], for the whole match
 var carrier := 0 # attacker holding the bomb; 0: on the ground (or no round)
 var progress := 0.0 # plant or defuse progress, 0..1
 var message := ""
@@ -173,19 +173,36 @@ func take_utility(id: int) -> int:
 	return kind
 
 # Returns true if this hit eliminated the player. No friendly fire.
-func damage(shooter: int, victim: int, amount := DAMAGE) -> bool:
+func damage(shooter: int, victim: int, amount := DAMAGE, head := false) -> bool:
 	if phase != LIVE or not is_alive(victim) or not is_alive(shooter) or teams.get(shooter, -1) == teams.get(victim, -2):
 		return false
-	hp[victim] = maxi(hp[victim] - amount, 0)
+	var dealt := mini(amount, hp[victim])
+	hp[victim] -= dealt
+	_stat(shooter, 4, dealt)
 	if hp[victim] == 0:
 		_stat(shooter, 0)
 		_stat(victim, 1)
+		if head:
+			_stat(shooter, 5)
 	return hp[victim] == 0
 
-func _stat(id: int, what: int) -> void:
+func _stat(id: int, what: int, by := 1) -> void:
 	if not stats.has(id):
-		stats[id] = [0, 0, 0, 0]
-	stats[id][what] += 1
+		stats[id] = [0, 0, 0, 0, 0, 0]
+	while stats[id].size() < 6: # older records (a rejoin) have four entries
+		stats[id].append(0)
+	stats[id][what] += by
+
+# The best damage dealer of the match so far: [id, damage], or [0, 0].
+func top_damage() -> Array:
+	var best := [0, 0]
+	var ids := stats.keys()
+	ids.sort()
+	for id in ids:
+		var st: Array = stats[id]
+		if st.size() > 4 and st[4] > best[1] and teams.has(id):
+			best = [id, st[4]]
+	return best
 
 # Most valuable player: kills count 2, plants and defuses 3, deaths take 1 off. 0 if nobody did anything.
 func mvp() -> int:
