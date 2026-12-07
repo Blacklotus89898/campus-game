@@ -1,7 +1,7 @@
 class_name Main
 extends Node
 
-const VERSION := "0.26.0"
+const VERSION := "0.27.0"
 ## Menu and game lifecycle.
 
 var game: Game
@@ -77,10 +77,10 @@ func _ready() -> void:
 	small_check.text = "Small play area (Strike: around the bomb sites)"
 	box.add_child(small_check)
 	for n in [0, 2, 3, 4]:
-		bots_button.add_item("No bots" if n == 0 else "Bots: fill teams to %d (Strike)" % n, n)
+		bots_button.add_item("No bots" if n == 0 else "Bots: fill teams to %d (Strike, Magic)" % n, n)
 	bots_button.item_selected.connect(func(_i: int):
-		if bots_button.get_selected_id() > 0:
-			strike_check.button_pressed = true) # bots only play Strike
+		if bots_button.get_selected_id() > 0 and mode_button.get_selected_id() != Party.MAGIC:
+			strike_check.button_pressed = true) # bots play Strike and Magic
 	box.add_child(bots_button)
 	port_edit.text = str(NetSession.DEFAULT_PORT)
 	port_edit.placeholder_text = "Port (UDP)"
@@ -234,13 +234,22 @@ static func lan_addresses() -> Array:
 			out.append(ip)
 	return out
 
-# Solo with Strike on (or bots picked) is a private game on this computer only, so bots can play.
+# Solo with Strike on (or bots picked, or Magic) is a private game on this computer only, so bots can play.
 func start_solo() -> void:
-	if not strike_check.button_pressed and bots_button.get_selected_id() == 0:
+	var magic := not strike_check.button_pressed and mode_button.get_selected_id() == Party.MAGIC
+	if not strike_check.button_pressed and bots_button.get_selected_id() == 0 and not magic:
 		_begin()
 		return
 	_begin()
 	game.net.bind_ip = "127.0.0.1"
+	if magic:
+		game.net.party.mode = Party.MAGIC # bots duel with spells
+		game.net.bot_fill = maxi(bots_button.get_selected_id(), 2)
+		for port in range(NetSession.DEFAULT_PORT, NetSession.DEFAULT_PORT + 10):
+			if game.net.host(name_edit.text, port) == OK:
+				return
+		leave("Could not start a solo game (ports in use?)")
+		return
 	game.net.strike_mode = true
 	game.net.small_area = small_check.button_pressed
 	game.net.zombie_mode = zombie_check.button_pressed
@@ -255,7 +264,7 @@ func start_host(player_name: String, port := NetSession.DEFAULT_PORT) -> void:
 	game.net.strike_mode = strike_check.button_pressed
 	game.net.party.mode = mode_button.get_selected_id() if not strike_check.button_pressed else Party.PAINT
 	game.net.small_area = small_check.button_pressed
-	game.net.bot_fill = bots_button.get_selected_id() if strike_check.button_pressed else 0
+	game.net.bot_fill = bots_button.get_selected_id() if strike_check.button_pressed or game.net.party.mode == Party.MAGIC else 0
 	game.net.zombie_mode = zombie_check.button_pressed and strike_check.button_pressed
 	var err := game.net.host(player_name, port)
 	if err != OK:

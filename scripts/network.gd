@@ -112,6 +112,7 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	else:
 		party.new_round(names.keys(), round.number, game.hill_spots().size())
 		apply_party(party.to_array())
+		host_fill_bots()
 	return OK
 
 func join(player_name: String, address_text: String, port := DEFAULT_PORT) -> Error:
@@ -404,7 +405,16 @@ func bot_nav() -> BotNav:
 
 # Add or remove bots so each team has `bot_fill` players (people count first).
 func host_fill_bots() -> void:
-	if not multiplayer.is_server() or not strike_mode:
+	if not multiplayer.is_server():
+		return
+	if not strike_mode:
+		if party.mode != Party.MAGIC:
+			return
+		while bots.size() < bot_fill:
+			var added := _add_bot(-1)
+			host_teleport_bot(added, Game.start_spot(names.size() - 1))
+		while bots.size() > bot_fill:
+			remove_bot(bots.keys()[bots.size() - 1])
 		return
 	var changed := false
 	for team in [Strike.BLUE, Strike.ORANGE]:
@@ -445,12 +455,18 @@ func _add_bot(team: int) -> int:
 	body.puppet = false # the host moves it
 	body.active = false
 	bots[id] = Bot.new(id, self, body)
-	strike.add_player(id, team)
-	strike.teams[id] = team
-	strike.hp[id] = strike.start_hp(id) if strike.phase == Strike.WARMUP else 0
+	if strike_mode:
+		strike.add_player(id, team)
+		strike.teams[id] = team
+		strike.hp[id] = strike.start_hp(id) if strike.phase == Strike.WARMUP else 0
 	for other in ready_peers:
 		_rpc_joined.rpc_id(other, id, label, 0)
 	return id
+
+func host_teleport_bot(id: int, spot: Vector3) -> void:
+	if bots.has(id):
+		bots[id].teleport(spot)
+		states[id] = [id, spot, 0.0, -1, 0.0]
 
 func remove_bot(id: int) -> void:
 	bots.erase(id)
@@ -558,6 +574,8 @@ func host_new_round() -> void:
 		var spot := Game.start_spot(i)
 		if ids[i] == multiplayer.get_unique_id():
 			game.teleport_local(spot)
+		elif bots.has(ids[i]):
+			host_teleport_bot(ids[i], spot)
 		elif ready_peers.has(ids[i]):
 			host_send_spawn(ids[i], spot)
 
@@ -1331,7 +1349,7 @@ func _rpc_cast(kind: int, eye: Vector3, dir: Vector3) -> void:
 func host_spell(sender: int, kind: int, eye: Vector3, dir: Vector3, at := now()) -> bool:
 	if strike_mode or party.mode != Party.MAGIC or round.phase != Round.RUNNING or (kind != Magic.FIREBALL and kind != Magic.BLAST):
 		return false
-	if (sender != 1 and not ready_peers.has(sender)) or not _on_foot(sender) or not eye.is_finite() or not dir.is_finite() or dir.length() < 0.1:
+	if (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)) or not _on_foot(sender) or not eye.is_finite() or not dir.is_finite() or dir.length() < 0.1:
 		return false
 	var caster := game.player_of(sender)
 	if caster == null or not caster.can_shoot() or eye.distance_to(_pos_of(sender) + Vector3.UP * 1.4) > 3.0:

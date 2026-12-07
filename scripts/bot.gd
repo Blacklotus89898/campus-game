@@ -14,6 +14,8 @@ const THINK_EVERY := 0.2
 const WAYPOINT_REACH := 1.6
 const STAIR_REACH := 0.45 # scripted stair points are tight: a switchback has no room to cut corners
 const ZOMBIE_PACE := 0.7 # of a running player: you can outrun them, not while aiming
+const DUEL_RANGE := 20.0 # magic: walks closer than this before standing to fight
+const SPELL_MIN := 8.0 # magic: no fireball or blast at anyone closer (it would catch the bot too)
 const PERCH_SHARE := 2 # about one defender in this many holds a window upstairs
 
 static var _perches: Dictionary = {} # Interior plan id -> Interior.perches
@@ -80,6 +82,9 @@ func flash(at: Vector3) -> void:
 func update(delta: float) -> void:
 	var s := net.strike
 	net.states[id] = [id, body.global_position, body.view_yaw, -1, 0.0]
+	if not net.strike_mode:
+		_magic(delta)
+		return
 	if not s.is_alive(id) or s.phase == Strike.OVER:
 		net.using[id] = false
 		return
@@ -156,6 +161,99 @@ func _pick_perch() -> void:
 			if seen >= 2:
 				best_d = d
 				perch = spot
+
+# Magic (free mode): everyone is an enemy. Out of blast rings first, then bolts at the nearest seen
+# player, fireballs and blasts at those far enough away; nobody seen: walk to the nearest one.
+func _magic(delta: float) -> void:
+	net.using[id] = false
+	if net.round.phase != Round.RUNNING:
+		body.step(Vector2.ZERO, false, delta)
+		return
+	fire_left = maxf(fire_left - delta, 0.0)
+	var here := Vector2(body.global_position.x, body.global_position.z)
+	for spell in net.spells:
+		var c: Vector3 = spell[1]
+		if spell[0] == Magic.BLAST and spell[2] != id and here.distance_to(Vector2(c.x, c.z)) < Magic.RADIUS[Magic.BLAST] + 1.0:
+			var away := (here - Vector2(c.x, c.z)).normalized() if here.distance_to(Vector2(c.x, c.z)) > 0.1 else Vector2(1, 0)
+			_face(away)
+			body.step(Vector2(0, -1), true, delta, false, true, false, Player.DASH)
+			return
+	think_left -= delta
+	if think_left <= 0.0:
+		think_left = THINK_EVERY
+		var seen := _find_anyone()
+		if seen != target:
+			target = seen
+			reaction = REACTION
+	var enemy := net.game.player_of(target) if target != 0 else null
+	if enemy == null or not net.names.has(target):
+		target = 0
+		var near := _nearest_other()
+		var other := net.game.player_of(near) if near != 0 else null
+		if other == null:
+			body.step(Vector2.ZERO, false, delta)
+			return
+		_move(Vector2(other.global_position.x, other.global_position.z), other.global_position.y, delta)
+		return
+	reaction -= delta
+	var eye := _eye()
+	var chest := enemy.global_position + Vector3.UP * 1.0
+	var to := chest - eye
+	if to.length() > DUEL_RANGE:
+		_move(Vector2(enemy.global_position.x, enemy.global_position.z), enemy.global_position.y, delta)
+	else:
+		if dodge_left <= 0.0:
+			dodge_left = rng.randf_range(0.5, 1.2)
+			dodge_dir = Vector2(rng.randf_range(-1, 1), 0.0)
+		dodge_left -= delta
+		body.step(dodge_dir * 0.6, false, delta)
+	_face(Vector2(to.x, to.z))
+	if reaction > 0.0 or fire_left > 0.0:
+		return
+	var now := NetSession.now()
+	if to.length() > SPELL_MIN:
+		# A blast where they stand (they may walk out), else a fireball led a little ahead.
+		if rng.randf() < 0.5 and net.host_spell(id, Magic.BLAST, eye, enemy.global_position + Vector3.UP * 0.3 - eye, now):
+			fire_left = 0.4
+			return
+		var lead := enemy.velocity * minf(to.length() / Magic.SPEED[Magic.FIREBALL], 1.0) * 0.6
+		var aim := Weapon.bend((chest + Vector3(lead.x, 0.0, lead.z) - eye).normalized(), AIM_ERROR, rng)
+		if net.host_spell(id, Magic.FIREBALL, eye, aim, now):
+			fire_left = 0.4
+			return
+	var error := (AIM_ERROR + (0.03 if enemy.velocity.length() > 2.0 else 0.0)) * (1.0 + to.length() / AIM_FALLOFF)
+	if net.host_fire(id, eye, Weapon.bend(to.normalized(), error, rng), now):
+		fire_left = Weapon.STAFF_DEF.cooldown + rng.randf_range(0.1, 0.35)
+
+func _find_anyone() -> int:
+	var eye := _eye()
+	var best := 0
+	var best_d := SIGHT
+	for other in net.names:
+		if other == id or not net._on_foot(other):
+			continue
+		var p := net.game.player_of(other)
+		if p == null or not p.visible:
+			continue
+		var chest := p.global_position + Vector3.UP * 1.0
+		var d := eye.distance_to(chest)
+		if d < best_d and _can_see_point(eye, chest, p):
+			best = other
+			best_d = d
+	return best
+
+func _nearest_other() -> int:
+	var best := 0
+	var best_d := INF
+	for other in net.names:
+		var p := net.game.player_of(other) if other != id else null
+		if p == null:
+			continue
+		var d := p.global_position.distance_to(body.global_position)
+		if d < best_d:
+			best_d = d
+			best = other
+	return best
 
 func is_zombie() -> bool:
 	return net.strike.zombies and net.strike.teams.get(id, -1) == Strike.ZOMBIES
