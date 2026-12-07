@@ -546,7 +546,13 @@ func _make_sites() -> void:
 	var outlines: Array = []
 	for e in data.buildings:
 		outlines.append(World.points(e.pts))
-	building_outlines = outlines
+	# Outdoor stairs up to doors are solid too: no props, walls or bots' straight lines through them.
+	# (The bomb sites are placed from the buildings alone, as before.)
+	building_outlines = outlines.duplicate()
+	for p in world.interiors:
+		for door in p.doors:
+			if not door.stair.is_empty():
+				building_outlines.append(door.stair.footprint)
 	for kind in ["library_low", "museum"]:
 		for e in data.buildings:
 			if e.kind != kind:
@@ -597,7 +603,7 @@ func _make_sites() -> void:
 	spots.append(Vector2(sites[0].x - 12.0, sites[0].z + 14.0))
 	spots.append(Vector2(0.0, 24.0))
 	for v in spots:
-		var spot := Strike.free_spot(v, outlines)
+		var spot := Strike.free_spot(v, building_outlines)
 		pack_spots.append(Vector3(spot.x, World.height(spot.x, spot.y) + 0.6, spot.y))
 	for pos in pack_spots:
 		var pack := MeshInstance3D.new()
@@ -611,7 +617,7 @@ func _make_sites() -> void:
 		add_child(pack)
 		pack_nodes.append(pack)
 
-	_make_cover(outlines)
+	_make_cover(building_outlines)
 
 # Cover props for the Strike fights (also nice to drive around in free-for-all).
 func _make_cover(outlines: Array) -> void:

@@ -396,7 +396,7 @@ func bot_nav() -> BotNav:
 		for c in game.cover_plan:
 			var size: Vector3 = Cover.KINDS[c.kind].size
 			props.append([c.pos, maxf(size.x, size.z) / 2.0])
-		_nav.build(Rect2(area[0] - Vector2(reach, reach), Vector2(reach, reach) * 2.0), game.building_outlines + game.world.ramp_footprints, props)
+		_nav.build(Rect2(area[0] - Vector2(reach, reach), Vector2(reach, reach) * 2.0), game.building_outlines + game.world.ramp_footprints, props, 1.0, game.world.interiors)
 	return _nav
 
 # Add or remove bots so each team has `bot_fill` players (people count first).

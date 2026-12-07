@@ -11,6 +11,7 @@ const LANDMARK_COLORS := {"arts": Color(0.74, 0.7, 0.62), "museum": Color(0.7, 0
 const PROFILE: Array[Vector2] = [Vector2(0, 0), Vector2(30, 0), Vector2(150, 4), Vector2(260, 13), Vector2(400, 24), Vector2(600, 42)]
 const CELL := 4.0
 var ramp_footprints: Array = [] # flat outlines of the roof ramps (bots path round them)
+var interiors: Array = [] # Interior.plan of every building you can walk into
 
 static func height(_x: float, z: float) -> float:
 	var u := -z
@@ -164,20 +165,34 @@ func build() -> void:
 	_build_boundaries(b[0], b[1], b[2], b[3])
 	_build_paths(data.roads)
 	_build_field(points(data.field))
-	for entry in data.buildings:
-		_build_building(entry)
-	for r in Ramps.build_all(data):
-		add_child(r)
+	var ramps := Ramps.build_all(data)
+	for r in ramps:
 		if r.has_meta("footprint"):
 			ramp_footprints.append(r.get_meta("footprint"))
+	var outlines: Array = []
+	for entry in data.buildings:
+		outlines.append(points(entry.pts))
+	for entry in data.buildings:
+		_build_building(entry, outlines, data.bounds)
+	for r in ramps:
+		add_child(r)
 	add_child(Landmarks.gates(Vector2(data.gates[0], data.gates[1])))
 
-func _build_building(entry: Dictionary) -> void:
+func _build_building(entry: Dictionary, outlines: Array, bounds: Array) -> void:
 	var kind: String = entry.kind
 	var outline := points(entry.pts)
 	var id := int(entry.id)
-	var body := make_building(LANDMARK_NAMES.get(kind, "Building%d" % id), outline, entry.h,
-		LANDMARK_COLORS.get(kind, WALLS[id % WALLS.size()]))
+	var body_name: String = LANDMARK_NAMES.get(kind, "Building%d" % id)
+	var color: Color = LANDMARK_COLORS.get(kind, WALLS[id % WALLS.size()])
+	var plan := Interior.plan(entry, outlines, ramp_footprints, bounds) if Interior.enterable(kind) else {}
+	var body: StaticBody3D
+	if plan.is_empty():
+		if Interior.enterable(kind):
+			push_warning(body_name + ": could not be made enterable")
+		body = make_building(body_name, outline, entry.h, color)
+	else:
+		interiors.append(plan)
+		body = Interior.build(body_name, plan, color)
 	add_child(body)
 	if kind == "arts" or kind == "museum":
 		var box := Rect2(outline[0], Vector2.ZERO)

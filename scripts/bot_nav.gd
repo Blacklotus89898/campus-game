@@ -8,15 +8,23 @@ var origin := Vector2.ZERO
 var cols := 0
 var rows := 0
 var blocked := PackedByteArray()
+var links: Dictionary = {} # cell index -> [[cell index, exact waypoints (x, z) to walk]]: doorways and outdoor stairs
 
 # rect: the ground to cover. outlines: building polygons. props: [centre (x, z), radius].
-func build(rect: Rect2, outlines: Array, props: Array = [], clearance := 1.0) -> void:
+# hollow: Interior plans: their outline is walls (rasterized) with doorways linked through, not a solid block.
+func build(rect: Rect2, outlines: Array, props: Array = [], clearance := 1.0, hollow: Array = []) -> void:
 	origin = rect.position
 	cols = maxi(1, ceili(rect.size.x / CELL))
 	rows = maxi(1, ceili(rect.size.y / CELL))
 	blocked = PackedByteArray()
 	blocked.resize(cols * rows)
+	links = {}
+	var hollow_outlines: Array = []
+	for p in hollow:
+		hollow_outlines.append(p.outline)
 	for outline: PackedVector2Array in outlines:
+		if hollow_outlines.has(outline):
+			continue
 		var box := Rect2(outline[0], Vector2.ZERO)
 		for p in outline:
 			box = box.expand(p)
@@ -36,6 +44,88 @@ func build(rect: Rect2, outlines: Array, props: Array = [], clearance := 1.0) ->
 			for c in cols:
 				if center_of(c, r).distance_to(at) < reach:
 					blocked[r * cols + c] = 1
+	for p in hollow:
+		_add_hollow(p, clearance)
+
+# Walls: every cell a wall passes through or comes near is blocked; each door links the cell outside
+# (at the foot of its stairs, if any) with the cell inside, walked through the middle of the doorway.
+func _add_hollow(p: Dictionary, clearance: float) -> void:
+	var outline: PackedVector2Array = p.outline
+	for i in outline.size():
+		var f := Interior.edge_frame(outline, i)
+		var a: Vector2 = f[0]
+		var d: Vector2 = f[2]
+		var n: Vector2 = f[3]
+		var length: float = f[4]
+		var t := 0.0
+		while t <= length:
+			for k in [0.0, Interior.WALL]:
+				_block_at(a + d * t + n * k)
+			t += 0.5
+	for idx in blocked.size():
+		if blocked[idx] == 1:
+			continue
+		var at := center_of(idx % cols, idx / cols)
+		for i in outline.size():
+			if at.distance_to(Geometry2D.get_closest_point_to_segment(at, outline[i], outline[(i + 1) % outline.size()])) < clearance:
+				blocked[idx] = 1
+				break
+	var core: PackedVector2Array = p.core.poly
+	for idx in blocked.size():
+		var at := center_of(idx % cols, idx / cols)
+		if Geometry2D.is_point_in_polygon(at, core) or _near_poly(at, core, 0.8):
+			blocked[idx] = 1
+	for item in p.furniture:
+		if item[1] != 0:
+			continue
+		var size: Vector3 = item[2]
+		var reach: float = maxf(size.x, size.z) / 2.0 + 0.6
+		for idx in blocked.size():
+			if center_of(idx % cols, idx / cols).distance_to(item[0]) < reach:
+				blocked[idx] = 1
+	for door in p.doors:
+		var pos: Vector2 = door.pos
+		var out: Vector2 = door.out
+		var inside := pos - out * 1.8
+		var points: Array[Vector2] = []
+		var outside := pos + out * 1.8
+		if not door.stair.is_empty():
+			var length: float = door.stair.length
+			outside = pos + out * (length + 1.8)
+			points.append(pos + out * (length + 0.6))
+		points.append(pos + out * 0.3)
+		points.append(pos - out * 0.6)
+		var c_in := cell_of(inside)
+		var c_out := cell_of(outside)
+		var i_in := c_in.y * cols + c_in.x
+		var i_out := c_out.y * cols + c_out.x
+		blocked[i_in] = 0
+		blocked[i_out] = 0
+		var forward := points.duplicate()
+		forward.append(inside)
+		var back: Array[Vector2] = []
+		for k in range(points.size() - 1, -1, -1):
+			back.append(points[k])
+		back.append(outside)
+		_link(i_out, i_in, forward)
+		_link(i_in, i_out, back)
+
+func _link(from: int, to: int, points: Array) -> void:
+	if not links.has(from):
+		links[from] = []
+	links[from].append([to, points])
+
+func _block_at(p: Vector2) -> void:
+	var c := (p - origin) / CELL
+	if c.x < 0 or c.y < 0 or c.x >= cols or c.y >= rows:
+		return
+	blocked[int(c.y) * cols + int(c.x)] = 1
+
+static func _near_poly(p: Vector2, poly: PackedVector2Array, reach: float) -> bool:
+	for i in poly.size():
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % poly.size()])) < reach:
+			return true
+	return false
 
 func _clampi_col(c: int) -> int:
 	return clampi(c, 0, cols - 1)
@@ -113,6 +203,16 @@ func path(from: Vector2, to: Vector2) -> Array[Vector2]:
 				g[ni] = g[cur] + step
 				came[ni] = cur
 				_push(heap, [g[ni] + Vector2(nc - goal.x, nr - goal.y).length(), ni])
+		for link in links.get(cur, []):
+			var li: int = link[0]
+			if closed[li] == 1:
+				continue
+			var pts: Array = link[1]
+			var cost := center_of(cc, cr).distance_to(pts[pts.size() - 1]) / CELL + 0.5
+			if g[cur] + cost < g[li]:
+				g[li] = g[cur] + cost
+				came[li] = cur
+				_push(heap, [g[li] + Vector2(li % cols - goal.x, li / cols - goal.y).length(), li])
 	if not found:
 		return out
 	var cells: Array[int] = []
@@ -120,10 +220,42 @@ func path(from: Vector2, to: Vector2) -> Array[Vector2]:
 	while at != s and at != -1:
 		cells.push_front(at)
 		at = came[at]
+	# Cell centres, except through a link: its exact waypoints (never smoothed away: they are kept as anchors).
+	var anchors := {} # index in out -> true
+	var prev := s
 	for i in cells:
-		out.append(center_of(i % cols, i / cols))
-	out[out.size() - 1] = to if not is_blocked(to) else out[out.size() - 1]
-	return _smooth(from, out)
+		var link := _link_between(prev, i)
+		if link.is_empty():
+			out.append(center_of(i % cols, i / cols))
+		else:
+			for q: Vector2 in link:
+				anchors[out.size()] = true
+				out.append(q)
+		prev = i
+	if not anchors.has(out.size() - 1):
+		out[out.size() - 1] = to if not is_blocked(to) else out[out.size() - 1]
+	if anchors.is_empty():
+		return _smooth(from, out)
+	# Smooth each stretch between anchors on its own.
+	var result: Array[Vector2] = []
+	var here := from
+	var stretch: Array[Vector2] = []
+	for k in out.size():
+		if anchors.has(k):
+			result.append_array(_smooth(here, stretch))
+			stretch = []
+			result.append(out[k])
+			here = out[k]
+		else:
+			stretch.append(out[k])
+	result.append_array(_smooth(here, stretch))
+	return result
+
+func _link_between(a: int, b: int) -> Array:
+	for link in links.get(a, []):
+		if link[0] == b:
+			return link[1]
+	return []
 
 # Drop waypoints that can be skipped in a straight line.
 func _smooth(from: Vector2, points: Array[Vector2]) -> Array[Vector2]:

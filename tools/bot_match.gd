@@ -12,6 +12,8 @@ var kills := 0
 var was_alive: Dictionary = {}
 var still: Dictionary = {} # bot id -> [position, seconds without moving]
 var stuck_reports := 0
+var indoor_ticks := 0
+var live_ticks := 0
 var started := 0.0
 
 func _initialize() -> void:
@@ -66,6 +68,10 @@ func _watch() -> void:
 				still.erase(id)
 				continue
 			var body: Player = game.net.bots[id].body
+			live_ticks += 1
+			for plan in game.world.interiors:
+				if Geometry2D.is_point_in_polygon(Vector2(body.global_position.x, body.global_position.z), plan.outline):
+					indoor_ticks += 1
 			var entry: Array = still.get(id, [body.global_position, 0.0])
 			if body.global_position.distance_to(entry[0]) > 1.5:
 				entry = [body.global_position, 0.0]
@@ -95,6 +101,7 @@ func _watch() -> void:
 			for line in report:
 				print(line)
 			print("stuck reports: %d" % stuck_reports)
+			print("bot time indoors: %d%%" % (100 * indoor_ticks / maxi(live_ticks, 1)))
 			quit(0)
 	if s.phase != Strike.LIVE or last_phase != 99:
 		last_phase = s.phase if not (s.phase == Strike.LIVE and last_phase == 99) else 99
