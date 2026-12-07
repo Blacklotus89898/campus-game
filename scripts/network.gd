@@ -758,14 +758,23 @@ func _rpc_buy(want: int) -> void:
 		host_buy(multiplayer.get_remote_sender_id(), want)
 
 # The weapon a player holds: bought in Strike, picked freely in the other modes.
+# Gun game (host): the hit with the last gun ends the round. (The gun itself follows the score: weapon_of.)
+func _host_gun_level(id: int) -> void:
+	if scores.get(id, 0) >= Party.GUN_WIN and round.phase == Round.RUNNING:
+		round.left = 0.0 # the round clock ends the round on its next tick
+
 func weapon_of(id: int) -> int:
-	return strike.weapon.get(id, Weapon.PISTOL) if strike_mode else free_weapons.get(id, Weapon.PISTOL)
+	if strike_mode:
+		return strike.weapon.get(id, Weapon.PISTOL)
+	if party.mode == Party.GUNS:
+		return Party.gun_for(scores.get(id, 0)) # every peer knows the scores
+	return free_weapons.get(id, Weapon.PISTOL)
 
 func host_buy(sender: int, want: int) -> bool:
 	if sender != 1 and not ready_peers.has(sender) and not bots.has(sender):
 		return false
 	if not strike_mode:
-		if not Weapon.valid(want) or free_weapons.get(sender, Weapon.PISTOL) == want:
+		if party.mode == Party.GUNS or not Weapon.valid(want) or free_weapons.get(sender, Weapon.PISTOL) == want:
 			return false
 		free_weapons[sender] = want
 		hoppers.erase(sender)
@@ -1255,8 +1264,10 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 				broadcast_party()
 		elif gate.try_score(victim, at):
 			scored_victims[victim] = true
-			if party.mode == Party.PAINT:
+			if party.mode == Party.PAINT or party.mode == Party.GUNS:
 				scores[sender] = scores.get(sender, 0) + 1
+			if party.mode == Party.GUNS:
+				_host_gun_level(sender)
 	for shot in shots:
 		var shown: int = shot[2] if scored_victims.has(shot[2]) else 0
 		var head: bool = shot[3] and shown != 0

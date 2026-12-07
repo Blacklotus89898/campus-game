@@ -860,12 +860,12 @@ func hill_spots() -> Array[Vector3]:
 	return sites
 
 # The key line at the top: Strike keys only in Strike.
-static func help_text(strike: bool) -> String:
+static func help_text(strike: bool, guns := false) -> String:
 	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    "
 	if strike:
 		keys += "Q wall    F plant/defuse    G throw    1-8 buy    V radio    X knife    B ping    Ctrl crouch    "
 	else:
-		keys += "1-5 weapon    "
+		keys += "hits change your gun    " if guns else "1-5 weapon    "
 	return keys + "Tab scores    N map    Enter chat    Esc settings + keys"
 
 func party_status_text() -> String:
@@ -885,11 +885,17 @@ func party_status_text() -> String:
 				return "YOU ARE IT: shoot someone to pass it on. Everyone else is scoring!"
 			if p.it != 0:
 				return "TAG: %s is it (green cone). Run! A point a second while you are not it" % net.names.get(p.it, "Someone")
+		Party.GUNS:
+			var score: int = net.scores.get(me, 0)
+			var step := mini(score / Party.HITS_PER_GUN, Party.LADDER.size() - 1)
+			return "GUN GAME: gun %d of %d (%s)   %d hits to win" % [step + 1, Party.LADDER.size(), Weapon.get_def(Party.gun_for(score)).name, maxi(Party.GUN_WIN - score, 0)]
 	return ""
 
 # Show the hill ring and who is "it".
 func on_party() -> void:
 	var p := net.party
+	if not net.strike_mode:
+		help_label.text = help_text(false, p.mode == Party.GUNS)
 	if hill_ring == null:
 		hill_ring = MeshInstance3D.new()
 		var mesh := CylinderMesh.new()
