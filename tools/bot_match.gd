@@ -13,6 +13,7 @@ var was_alive: Dictionary = {}
 var still: Dictionary = {} # bot id -> [position, seconds without moving]
 var stuck_reports := 0
 var indoor_ticks := 0
+var upper_ticks := 0
 var live_ticks := 0
 var started := 0.0
 
@@ -72,13 +73,15 @@ func _watch() -> void:
 			for plan in game.world.interiors:
 				if Geometry2D.is_point_in_polygon(Vector2(body.global_position.x, body.global_position.z), plan.outline):
 					indoor_ticks += 1
+					if body.global_position.y > plan.ground + 2.0:
+						upper_ticks += 1
 			var entry: Array = still.get(id, [body.global_position, 0.0])
 			if body.global_position.distance_to(entry[0]) > 1.5:
 				entry = [body.global_position, 0.0]
 			else:
 				entry[1] += delta
 			still[id] = entry
-			if entry[1] > 12.0 and entry[1] - delta <= 12.0 and not game.net.using.get(id, false) and not _holding(body.global_position, s):
+			if entry[1] > 12.0 and entry[1] - delta <= 12.0 and not game.net.using.get(id, false) and not _holding(body.global_position, s) and not _at_perch(id, body.global_position):
 				stuck_reports += 1
 				print("  stuck? %s at %s" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE))])
 				report.append("  stuck? %s at %s (%s)" % [game.net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE)), "attacker" if s.teams.get(id, -1) == s.attacker_team() else "defender"])
@@ -101,12 +104,16 @@ func _watch() -> void:
 			for line in report:
 				print(line)
 			print("stuck reports: %d" % stuck_reports)
-			print("bot time indoors: %d%%" % (100 * indoor_ticks / maxi(live_ticks, 1)))
+			print("bot time indoors: %d%%, upstairs: %d%%" % [100 * indoor_ticks / maxi(live_ticks, 1), 100 * upper_ticks / maxi(live_ticks, 1)])
 			quit(0)
 	if s.phase != Strike.LIVE or last_phase != 99:
 		last_phase = s.phase if not (s.phase == Strike.LIVE and last_phase == 99) else 99
 
 # Bots stand still on purpose near a bomb site or the planted bomb (Bot.goal adds up to 5 m of hold_offset).
+func _at_perch(id: int, at: Vector3) -> bool:
+	var perch: Array = game.net.bots[id].perch
+	return not perch.is_empty() and at.distance_to(perch[0]) < 2.0
+
 func _holding(at: Vector3, s: Strike) -> bool:
 	var flat := Vector2(at.x, at.z)
 	var spots: Array = game.sites.duplicate()

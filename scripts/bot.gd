@@ -12,6 +12,19 @@ const THROW_MAX := 21.0 # a throw reaches about 22 m on flat ground
 const HIDE_TIME := 1.8 # look away from its own flash
 const THINK_EVERY := 0.2
 const WAYPOINT_REACH := 1.6
+const STAIR_REACH := 0.45 # scripted stair points are tight: a switchback has no room to cut corners
+const PERCH_SHARE := 2 # about one defender in this many holds a window upstairs
+
+static var _perches: Dictionary = {} # Interior plan id -> Interior.perches
+static var _floors: Dictionary = {} # "plan id:level" -> BotNav of that upper floor
+
+static func floor_nav(p: Dictionary, level: int) -> BotNav:
+	var key := "%d:%d" % [p.id, level]
+	if not _floors.has(key):
+		var nav := BotNav.new()
+		nav.build_floor(p, level)
+		_floors[key] = nav
+	return _floors[key]
 
 var id := 0
 var net: NetSession
@@ -33,6 +46,9 @@ var bought_round := -1
 var hold_offset := Vector2.ZERO
 var hide_left := 0.0
 var hide_dir := Vector2.ZERO
+var route: Array[Vector3] = [] # stair points still to walk through
+var route_to := Vector2i(-1, -1) # (building index, level) the route leads to
+var perch: Array = [] # [position, outward direction (x, z)] of the window this defender holds, or []
 
 func _init(bot_id: int, session: NetSession, player: Player) -> void:
 	id = bot_id
@@ -49,6 +65,8 @@ func teleport(spot: Vector3) -> void:
 	target = 0
 	blind_left = 0.0
 	hide_left = 0.0
+	route.clear()
+	route_to = Vector2i(-1, -1)
 	net.history.erase(id)
 
 func flash(at: Vector3) -> void:
@@ -70,6 +88,7 @@ func update(delta: float) -> void:
 			bought_round = s.round_no
 			_shop()
 			plan_site = (s.round_no * 7 + (1 if s.teams.get(id, 0) == s.attacker_team() else int(id % 2))) % maxi(net.game.sites.size(), 1)
+			_pick_perch()
 		body.step(Vector2.ZERO, false, delta)
 		return
 	blind_left = maxf(blind_left - delta, 0.0)
@@ -96,6 +115,40 @@ func update(delta: float) -> void:
 			_fight(enemy, delta)
 			return
 	_go(delta)
+
+# Some defenders hold a window upstairs that sees their site.
+func _pick_perch() -> void:
+	perch = []
+	var s := net.strike
+	if s.teams.get(id, -1) != s.defender_team() or net.game.sites.is_empty() or (id + s.round_no) % PERCH_SHARE != 0:
+		return
+	var site: Vector3 = net.game.sites[plan_site % net.game.sites.size()]
+	var space := body.get_world_3d().direct_space_state
+	var best_d := SIGHT - 5.0
+	for p in net.game.world.interiors:
+		if not _perches.has(p.id):
+			_perches[p.id] = Interior.perches(p)
+		for spot in _perches[p.id]:
+			var at: Vector3 = spot[0]
+			var to_site := Vector2(site.x - at.x, site.z - at.z)
+			var d := to_site.length()
+			if d >= best_d or to_site.normalized().dot(spot[1]) < 0.4:
+				continue
+			var level: int = p.levels.find(at.y)
+			if floor_nav(p, level).path(Interior.stair_exit(p), Vector2(at.x, at.z)).is_empty():
+				continue
+			# It must see at least part of the site: its centre and eight points round its edge.
+			var seen := 0
+			for k in 9:
+				var pt: Vector3 = site + (Vector3.ZERO if k == 0 else Vector3(cos(k * PI / 4.0), 0.0, sin(k * PI / 4.0)) * Strike.SITE_RADIUS)
+				pt.y = World.height(pt.x, pt.z) + 1.0
+				var query := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 1.4, pt)
+				query.exclude = [body.get_rid()]
+				if space.intersect_ray(query).is_empty():
+					seen += 1
+			if seen >= 2:
+				best_d = d
+				perch = spot
 
 func _shop() -> void:
 	var money: int = net.strike.money.get(id, 0)
@@ -225,15 +278,23 @@ func _objective() -> Array:
 		return [Vector2(s.bomb_pos.x, s.bomb_pos.z), false] # get the dropped bomb
 	if attacking:
 		return [Vector2(site.x, site.z), s.carrier == id]
+	if not perch.is_empty():
+		var at: Vector3 = perch[0]
+		return [Vector2(at.x, at.z), false, at.y]
 	return [Vector2(site.x, site.z) + hold_offset, false]
 
 func _go(delta: float) -> void:
 	var objective := _objective()
 	var want: Vector2 = objective[0]
 	var here := Vector2(body.global_position.x, body.global_position.z)
+	var want_y: float = objective[2] if objective.size() > 2 else NAN
 	var arrive := Strike.DEFUSE_RANGE - 1.5 if net.strike.bomb == Strike.PLANTED and objective[1] else (Strike.SITE_RADIUS - 2.5 if objective[1] else 2.0)
-	if here.distance_to(want) <= arrive:
+	if not is_nan(want_y):
+		arrive = 0.6
+	if here.distance_to(want) <= arrive and (is_nan(want_y) or absf(body.global_position.y - want_y) < 1.0):
 		net.using[id] = objective[1]
+		if not perch.is_empty() and is_equal_approx(want_y, perch[0].y):
+			_face(perch[1])
 		body.step(Vector2.ZERO, false, delta)
 		return
 	net.using[id] = false
@@ -244,14 +305,7 @@ func _go(delta: float) -> void:
 			var site_y: float = net.game.sites[plan_site % net.game.sites.size()].y
 			if _throw_at(Vector3(want.x, site_y, want.y)):
 				return
-	if path.is_empty() or goal.distance_to(want) > 4.0:
-		goal = want
-		path = net.bot_nav().path(here, want)
-		if path.is_empty():
-			path.append(want)
-	while not path.is_empty() and here.distance_to(path[0]) < WAYPOINT_REACH:
-		path.pop_front()
-	var next: Vector2 = path[0] if not path.is_empty() else want
+	var next := _next_point(want, want_y)
 	var dir := next - here
 	if dodge_left > 0.0:
 		dodge_left -= delta
@@ -261,13 +315,102 @@ func _go(delta: float) -> void:
 	stuck_check -= delta
 	if stuck_check <= 0.0:
 		stuck_check = 1.0
-		if body.global_position.distance_to(stuck_from) < 1.0:
+		if body.global_position.distance_to(stuck_from) < 1.0 and not route.is_empty():
+			jump = true
+			route.clear() # start again from the nearest stair point
+		elif body.global_position.distance_to(stuck_from) < 1.0:
 			jump = true
 			dodge_left = 0.7
 			dodge_dir = dir.orthogonal().normalized() * (1.0 if rng.randf() < 0.5 else -1.0)
 			path.clear()
 		stuck_from = body.global_position
 	body.step(Vector2(0, -1), true, delta, jump)
+
+# Where to walk now on the way to `want` (at height want_y; NAN: on the ground). Upper floors are
+# reached only by the stairs: ground paths (2D) are used only on the ground floor or outside.
+func _next_point(want: Vector2, want_y: float) -> Vector2:
+	var here := Vector2(body.global_position.x, body.global_position.z)
+	var plans: Array = net.game.world.interiors
+	var me := Interior.locate(plans, body.global_position)
+	var to := [-1, 0, false]
+	if not is_nan(want_y):
+		to = Interior.locate(plans, Vector3(want.x, want_y, want.y))
+	var building: int = me[0]
+	var level: int = me[1]
+	var need := 0 # the floor to be on in this building
+	if building != -1 and to[0] == building:
+		need = to[1]
+	var upstairs: bool = building != -1 and (level > 0 or me[2])
+	if upstairs and (level != need or me[2]):
+		var exit := Interior.stair_exit(plans[building])
+		if not me[2] and route.is_empty() and here.distance_to(exit) > 0.6:
+			return _floor_next(plans[building], level, exit) # round the furniture to the stairs first
+		return _follow_stairs(building, need)
+	if upstairs:
+		route.clear()
+		return _floor_next(plans[building], level, want if to[0] == building else Interior.stair_exit(plans[building]))
+	if to[0] != -1 and to[1] > 0:
+		# On the ground: first to the foot of the stairs of the target's building.
+		var p: Dictionary = plans[to[0]]
+		var foot := Interior.stair_foot(p)
+		var climbing := not route.is_empty() and route_to == Vector2i(to[0], to[1])
+		if building == to[0] and (climbing or here.distance_to(foot) < STAIR_REACH):
+			return _follow_stairs(building, to[1])
+		var approach: Vector2 = net.bot_nav().approaches.get(p.id, foot)
+		if building == to[0] and (here.distance_to(approach) < WAYPOINT_REACH or net.bot_nav().clear_line(here, foot) and here.distance_to(foot) < 5.0):
+			return foot
+		return _ground_next(approach)
+	route.clear()
+	return _ground_next(want)
+
+# On an upper floor: round the furniture and the stairwell.
+func _floor_next(p: Dictionary, level: int, want: Vector2) -> Vector2:
+	var here := Vector2(body.global_position.x, body.global_position.z)
+	if goal.distance_to(want) > 1.0 or (path.is_empty() and here.distance_to(want) > 1.5):
+		goal = want
+		path = floor_nav(p, level).path(here, want)
+		if path.is_empty():
+			path.append(want)
+	while not path.is_empty() and here.distance_to(path[0]) < 0.6:
+		path.pop_front()
+	return path[0] if not path.is_empty() else want # the last step (by a wall the grid closes) straight there
+
+func _ground_next(want: Vector2) -> Vector2:
+	var here := Vector2(body.global_position.x, body.global_position.z)
+	if path.is_empty() or goal.distance_to(want) > 4.0:
+		goal = want
+		path = net.bot_nav().path(here, want)
+		if path.is_empty():
+			path.append(want)
+	while not path.is_empty() and here.distance_to(path[0]) < WAYPOINT_REACH:
+		path.pop_front()
+	return path[0] if not path.is_empty() else want
+
+# The scripted way up or down to `level` of building `index`, from the nearest stair point.
+func _follow_stairs(index: int, level: int) -> Vector2:
+	var at := body.global_position
+	if route.is_empty() or route_to != Vector2i(index, level):
+		var p: Dictionary = net.game.world.interiors[index]
+		var from := 0
+		for k in p.levels.size():
+			if at.y >= p.levels[k] - 1.0:
+				from = k
+		var down: bool = level < from or (level == from and at.y > p.levels[from] + 0.4)
+		var full := Interior.stair_route(p, p.levels.size() - 1, level) if down else Interior.stair_route(p, 0, level)
+		var nearest := 0
+		for k in full.size():
+			var d: float = Vector2(full[k].x - at.x, full[k].z - at.z).length() + absf(full[k].y - at.y) * 3.0
+			var best: float = Vector2(full[nearest].x - at.x, full[nearest].z - at.z).length() + absf(full[nearest].y - at.y) * 3.0
+			if d < best:
+				nearest = k
+		route = full.slice(nearest)
+		route_to = Vector2i(index, level)
+		path.clear()
+	while not route.is_empty() and Vector2(route[0].x - at.x, route[0].z - at.z).length() < STAIR_REACH and absf(route[0].y - at.y) < 1.2:
+		route.pop_front()
+	if route.is_empty():
+		return Vector2(at.x, at.z)
+	return Vector2(route[0].x, route[0].z)
 
 # Turn to walk/look along a flat direction.
 func _face(dir: Vector2) -> void:

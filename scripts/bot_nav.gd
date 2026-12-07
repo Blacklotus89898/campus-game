@@ -4,21 +4,24 @@ extends RefCounted
 
 const CELL := 3.0
 
+var cell := CELL # metres per grid cell (upper floors use finer ones)
 var origin := Vector2.ZERO
 var cols := 0
 var rows := 0
 var blocked := PackedByteArray()
 var links: Dictionary = {} # cell index -> [[cell index, exact waypoints (x, z) to walk]]: doorways and outdoor stairs
+var approaches: Dictionary = {} # Interior plan id -> open cell centre inside, from where the stair foot is a straight walk
 
 # rect: the ground to cover. outlines: building polygons. props: [centre (x, z), radius].
 # hollow: Interior plans: their outline is walls (rasterized) with doorways linked through, not a solid block.
 func build(rect: Rect2, outlines: Array, props: Array = [], clearance := 1.0, hollow: Array = []) -> void:
 	origin = rect.position
-	cols = maxi(1, ceili(rect.size.x / CELL))
-	rows = maxi(1, ceili(rect.size.y / CELL))
+	cols = maxi(1, ceili(rect.size.x / cell))
+	rows = maxi(1, ceili(rect.size.y / cell))
 	blocked = PackedByteArray()
 	blocked.resize(cols * rows)
 	links = {}
+	approaches = {}
 	var hollow_outlines: Array = []
 	for p in hollow:
 		hollow_outlines.append(p.outline)
@@ -28,11 +31,11 @@ func build(rect: Rect2, outlines: Array, props: Array = [], clearance := 1.0, ho
 		var box := Rect2(outline[0], Vector2.ZERO)
 		for p in outline:
 			box = box.expand(p)
-		box = box.grow(clearance + CELL)
-		var c0 := _clampi_col(floori((box.position.x - origin.x) / CELL))
-		var c1 := _clampi_col(ceili((box.end.x - origin.x) / CELL))
-		var r0 := _clampi_row(floori((box.position.y - origin.y) / CELL))
-		var r1 := _clampi_row(ceili((box.end.y - origin.y) / CELL))
+		box = box.grow(clearance + cell)
+		var c0 := _clampi_col(floori((box.position.x - origin.x) / cell))
+		var c1 := _clampi_col(ceili((box.end.x - origin.x) / cell))
+		var r0 := _clampi_row(floori((box.position.y - origin.y) / cell))
+		var r1 := _clampi_row(ceili((box.end.y - origin.y) / cell))
 		for r in range(r0, r1 + 1):
 			for c in range(c0, c1 + 1):
 				if blocked[r * cols + c] == 0 and not Strike._clear(center_of(c, r), [outline], clearance):
@@ -46,6 +49,55 @@ func build(rect: Rect2, outlines: Array, props: Array = [], clearance := 1.0, ho
 					blocked[r * cols + c] = 1
 	for p in hollow:
 		_add_hollow(p, clearance)
+	for p in hollow:
+		_add_approach(p)
+
+# One upper floor of a walk-in building: open inside the walls, closed at the stairwell and furniture.
+func build_floor(p: Dictionary, level: int, size := 1.0) -> void:
+	cell = size
+	var outline: PackedVector2Array = p.outline
+	var box := Rect2(outline[0], Vector2.ZERO)
+	for q in outline:
+		box = box.expand(q)
+	origin = box.position
+	cols = maxi(1, ceili(box.size.x / cell))
+	rows = maxi(1, ceili(box.size.y / cell))
+	blocked = PackedByteArray()
+	blocked.resize(cols * rows)
+	links = {}
+	approaches = {}
+	var core: PackedVector2Array = p.core.poly
+	for idx in blocked.size():
+		var at := center_of(idx % cols, idx / cols)
+		var shut := not Geometry2D.is_point_in_polygon(at, outline) or _near_poly(at, outline, Interior.WALL + 0.4)
+		shut = shut or Geometry2D.is_point_in_polygon(at, core) or _near_poly(at, core, 0.7)
+		if not shut:
+			for item in p.furniture:
+				if item[1] == level and at.distance_to(item[0]) < maxf(item[2].x, item[2].z) / 2.0 + 0.5:
+					shut = true
+					break
+		blocked[idx] = 1 if shut else 0
+
+func _add_approach(p: Dictionary) -> void:
+	var foot := Interior.stair_foot(p)
+	var core: PackedVector2Array = p.core.poly
+	var best := Vector2.INF
+	for idx in blocked.size():
+		if blocked[idx] == 1:
+			continue
+		var at := center_of(idx % cols, idx / cols)
+		if at.distance_to(foot) >= best.distance_to(foot) or not Geometry2D.is_point_in_polygon(at, p.outline):
+			continue
+		var ok := true
+		for k in 10:
+			var q := at.lerp(foot, (k + 1) / 10.0)
+			if Geometry2D.is_point_in_polygon(q, core) or _near_poly(q, core, 0.3):
+				ok = false
+				break
+		if ok:
+			best = at
+	if best != Vector2.INF:
+		approaches[p.id] = best
 
 # Walls: every cell a wall passes through or comes near is blocked; each door links the cell outside
 # (at the foot of its stairs, if any) with the cell inside, walked through the middle of the doorway.
@@ -116,7 +168,7 @@ func _link(from: int, to: int, points: Array) -> void:
 	links[from].append([to, points])
 
 func _block_at(p: Vector2) -> void:
-	var c := (p - origin) / CELL
+	var c := (p - origin) / cell
 	if c.x < 0 or c.y < 0 or c.x >= cols or c.y >= rows:
 		return
 	blocked[int(c.y) * cols + int(c.x)] = 1
@@ -134,26 +186,26 @@ func _clampi_row(r: int) -> int:
 	return clampi(r, 0, rows - 1)
 
 func center_of(c: int, r: int) -> Vector2:
-	return origin + Vector2((c + 0.5) * CELL, (r + 0.5) * CELL)
+	return origin + Vector2((c + 0.5) * cell, (r + 0.5) * cell)
 
 func cell_of(p: Vector2) -> Vector2i:
-	return Vector2i(_clampi_col(floori((p.x - origin.x) / CELL)), _clampi_row(floori((p.y - origin.y) / CELL)))
+	return Vector2i(_clampi_col(floori((p.x - origin.x) / cell)), _clampi_row(floori((p.y - origin.y) / cell)))
 
 func is_blocked(p: Vector2) -> bool:
 	var c := cell_of(p)
 	return blocked[c.y * cols + c.x] == 1
 
 # Nearest open cell to p (bots that start inside a blocked cell can still leave).
-func _open_near(cell: Vector2i) -> Vector2i:
-	if blocked[cell.y * cols + cell.x] == 0:
-		return cell
+func _open_near(at_cell: Vector2i) -> Vector2i:
+	if blocked[at_cell.y * cols + at_cell.x] == 0:
+		return at_cell
 	for ring in range(1, 12):
 		for dr in range(-ring, ring + 1):
 			for dc in range(-ring, ring + 1):
-				var c := cell + Vector2i(dc, dr)
+				var c := at_cell + Vector2i(dc, dr)
 				if c.x >= 0 and c.y >= 0 and c.x < cols and c.y < rows and blocked[c.y * cols + c.x] == 0:
 					return c
-	return cell
+	return at_cell
 
 # A* over the grid, 8 ways. Returns waypoints (x, z) from just after `from` to `to`; empty if there is no way.
 func path(from: Vector2, to: Vector2) -> Array[Vector2]:
@@ -208,7 +260,7 @@ func path(from: Vector2, to: Vector2) -> Array[Vector2]:
 			if closed[li] == 1:
 				continue
 			var pts: Array = link[1]
-			var cost := center_of(cc, cr).distance_to(pts[pts.size() - 1]) / CELL + 0.5
+			var cost := center_of(cc, cr).distance_to(pts[pts.size() - 1]) / cell + 0.5
 			if g[cur] + cost < g[li]:
 				g[li] = g[cur] + cost
 				came[li] = cur
@@ -273,7 +325,7 @@ func _smooth(from: Vector2, points: Array[Vector2]) -> Array[Vector2]:
 	return out
 
 func clear_line(a: Vector2, b: Vector2) -> bool:
-	var steps := ceili(a.distance_to(b) / (CELL * 0.4))
+	var steps := ceili(a.distance_to(b) / (cell * 0.4))
 	for k in range(1, steps + 1):
 		if is_blocked(a.lerp(b, float(k) / steps)):
 			return false

@@ -11,7 +11,7 @@ const DOOR_WIDTH := 1.8 # narrower than a car (Car.SIZE.x = 2.0)
 const DOOR_HIGH := 2.6
 const WINDOW_WIDTH := 1.4
 const WINDOW_GAP := 3.5 # one window every this many metres
-const SILL := 1.0
+const SILL := 0.7 # low enough to shoot down to the street from upstairs
 const WINDOW_TOP := 2.3
 const FLIGHT_WIDTH := 1.3
 const FLIGHT_GAP := 0.2
@@ -409,3 +409,78 @@ static func _prism(tool: SurfaceTool, poly: PackedVector2Array, y0: float, y1: f
 		var q := [Vector3(a.x, y0, a.y), Vector3(b.x, y0, b.y), Vector3(b.x, y1, b.y), Vector3(a.x, y1, a.y)]
 		for j in [0, 1, 2, 0, 2, 3]:
 			tool.add_vertex(q[j])
+
+# --- for bots ------------------------------------------------------------------
+
+# Where you stand to go up (by the wall, behind the first flight) and where you come out upstairs.
+static func stair_foot(p: Dictionary) -> Vector2:
+	var core: Dictionary = p.core
+	return core.start - core.along * 1.5 + core.inward * (WALL + FLIGHT_WIDTH / 2.0)
+
+static func stair_exit(p: Dictionary) -> Vector2:
+	var core: Dictionary = p.core
+	return core.start - core.along * 1.5 + core.inward * (WALL + FLIGHT_WIDTH * 1.5 + FLIGHT_GAP)
+
+static func _landing(p: Dictionary, lane_b: bool) -> Vector2:
+	var core: Dictionary = p.core
+	var lane := WALL + (FLIGHT_WIDTH * 1.5 + FLIGHT_GAP if lane_b else FLIGHT_WIDTH / 2.0)
+	return core.start + core.along * (RUN + 0.7) + core.inward * lane
+
+# Points to walk through, in order, to get from level `from_level` to `to_level` (on the floor at each end).
+# Going up you start at the foot and end at the exit; going down the other way round.
+static func stair_route(p: Dictionary, from_level: int, to_level: int) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var levels: Array = p.levels
+	var half := World.FLOOR_HEIGHT / 2.0
+	var foot := stair_foot(p)
+	var exit := stair_exit(p)
+	var la := _landing(p, false)
+	var lb := _landing(p, true)
+	if to_level > from_level:
+		for k in range(from_level, to_level):
+			out.append(Vector3(foot.x, levels[k], foot.y))
+			out.append(Vector3(la.x, levels[k] + half, la.y))
+			out.append(Vector3(lb.x, levels[k] + half, lb.y))
+			out.append(Vector3(exit.x, levels[k + 1], exit.y))
+	elif to_level < from_level:
+		for k in range(from_level, to_level, -1):
+			out.append(Vector3(exit.x, levels[k], exit.y))
+			out.append(Vector3(lb.x, levels[k - 1] + half, lb.y))
+			out.append(Vector3(la.x, levels[k - 1] + half, la.y))
+			out.append(Vector3(foot.x, levels[k - 1], foot.y))
+	return out
+
+# Which building (index in `plans`) and floor a point is on: [index, level, on the stairs]; index -1 outside.
+static func locate(plans: Array, at: Vector3) -> Array:
+	var flat := Vector2(at.x, at.z)
+	for i in plans.size():
+		var p: Dictionary = plans[i]
+		if not Geometry2D.is_point_in_polygon(flat, p.outline):
+			continue
+		var level := 0
+		var levels: Array = p.levels
+		for k in levels.size():
+			if at.y >= levels[k] - 0.6:
+				level = k
+		var core: Dictionary = p.core
+		var rel: Vector2 = flat - core.start
+		var along: float = rel.dot(core.along)
+		var across: float = rel.dot(core.inward)
+		var on_stairs := along > -0.3 and along < CORE_LENGTH + 0.3 and across < WALL + CORE_WIDTH + 0.3 and absf(at.y - levels[level]) > 0.4
+		return [i, level, on_stairs]
+	return [-1, 0, false]
+
+# Spots by the upper-floor windows: [position, outward direction (x, z)].
+static func perches(p: Dictionary) -> Array:
+	var out: Array = []
+	var outline: PackedVector2Array = p.outline
+	for k in range(1, p.levels.size()):
+		for i in outline.size():
+			var f := edge_frame(outline, i)
+			for piece in wall_pieces(p, i, k, f[4]):
+				if piece[3] != SILL: # the part under a window
+					continue
+				var c: float = (piece[0] + piece[1]) / 2.0
+				var at: Vector2 = f[0] + f[2] * c + f[3] * (WALL + 0.45)
+				out.append([Vector3(at.x, p.levels[k], at.y), -f[3] as Vector2])
+	return out
