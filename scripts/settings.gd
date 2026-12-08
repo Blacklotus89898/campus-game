@@ -29,6 +29,8 @@ static var render_scale := 1.0 # 3D resolution, 0.5..1: lower is faster
 const FPS_CHOICES: Array[int] = [0, 30, 60, 120, 144, 240]
 # The menu remembers who you are and where you last joined.
 static var player_name := "Player"
+static var xp := 0 # Progress: kept between games
+static var hat := -1 # Progress.HATS index; -1 = the best one unlocked
 static var color := 0
 static var team := -1
 static var last_address := ""
@@ -66,6 +68,8 @@ static func save(path := "") -> Error:
 	cfg.set_value("video", "max_fps", max_fps)
 	cfg.set_value("video", "render_scale", render_scale)
 	cfg.set_value("profile", "name", player_name)
+	cfg.set_value("profile", "xp", xp)
+	cfg.set_value("profile", "hat", hat)
 	cfg.set_value("profile", "color", color)
 	cfg.set_value("profile", "team", team)
 	cfg.set_value("profile", "address", last_address)
@@ -96,6 +100,8 @@ static func load_from(path := "") -> void:
 	var saved_name = cfg.get_value("profile", "name", player_name)
 	player_name = saved_name if saved_name is String and saved_name.strip_edges() != "" else player_name
 	color = int(_num(cfg.get_value("profile", "color", color), color))
+	xp = maxi(int(_num(cfg.get_value("profile", "xp", xp), xp)), 0)
+	hat = int(_num(cfg.get_value("profile", "hat", hat), hat))
 	team = int(_num(cfg.get_value("profile", "team", team), team))
 	var saved_address = cfg.get_value("profile", "address", last_address)
 	last_address = saved_address if saved_address is String else ""
@@ -132,6 +138,8 @@ static func reset() -> void:
 	max_fps = 0
 	render_scale = 1.0
 	player_name = "Player"
+	xp = 0
+	hat = -1
 	color = 0
 	team = -1
 	last_address = ""

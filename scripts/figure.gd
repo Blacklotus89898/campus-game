@@ -93,6 +93,46 @@ func set_item(kind: int) -> void:
 	else:
 		_box(hand, Vector3(0.08, long, 0.12), Vector3(0, -long / 2.0, -0.02), DARK)
 
+var hat := 0
+var _hat_node: Node3D
+
+# A Progress.HATS index, on the head.
+func set_hat(index: int) -> void:
+	index = clampi(index, 0, Progress.HATS.size() - 1)
+	if index == hat and (_hat_node != null or index == 0):
+		return
+	hat = index
+	if _hat_node != null:
+		_hat_node.queue_free()
+		_hat_node = null
+	if index == 0:
+		return
+	_hat_node = Node3D.new()
+	_hat_node.position.y = 0.32
+	head.add_child(_hat_node)
+	match String(Progress.HATS[index].name):
+		"Cap":
+			_box(_hat_node, Vector3(0.32, 0.1, 0.32), Vector3(0, 0.05, 0), Color(0.15, 0.35, 0.8))
+			_box(_hat_node, Vector3(0.3, 0.03, 0.18), Vector3(0, 0.01, -0.22), Color(0.15, 0.35, 0.8))
+		"Beanie":
+			_box(_hat_node, Vector3(0.33, 0.16, 0.33), Vector3(0, 0.06, 0), Color(0.75, 0.15, 0.2))
+			_box(_hat_node, Vector3(0.1, 0.08, 0.1), Vector3(0, 0.18, 0), Color.WHITE)
+		"Grad cap":
+			_box(_hat_node, Vector3(0.3, 0.1, 0.3), Vector3(0, 0.04, 0), Color(0.08, 0.08, 0.1))
+			_box(_hat_node, Vector3(0.5, 0.03, 0.5), Vector3(0, 0.1, 0), Color(0.08, 0.08, 0.1))
+			_box(_hat_node, Vector3(0.03, 0.18, 0.03), Vector3(0.22, 0.02, 0.22), Color(0.95, 0.8, 0.2)) # tassel
+		"Top hat":
+			_box(_hat_node, Vector3(0.44, 0.03, 0.44), Vector3(0, 0.01, 0), Color(0.06, 0.06, 0.06))
+			_box(_hat_node, Vector3(0.28, 0.32, 0.28), Vector3(0, 0.17, 0), Color(0.06, 0.06, 0.06))
+		"Crown":
+			_box(_hat_node, Vector3(0.32, 0.1, 0.32), Vector3(0, 0.05, 0), Color(0.95, 0.78, 0.15))
+			for c in [Vector3(0.12, 0.13, 0.12), Vector3(-0.12, 0.13, 0.12), Vector3(0.12, 0.13, -0.12), Vector3(-0.12, 0.13, -0.12)]:
+				_box(_hat_node, Vector3(0.07, 0.08, 0.07), c, Color(0.95, 0.78, 0.15))
+		"Halo":
+			for i in 8:
+				var a := TAU * i / 8.0
+				_box(_hat_node, Vector3(0.09, 0.03, 0.09), Vector3(cos(a) * 0.2, 0.2, sin(a) * 0.2), Color(1.0, 0.95, 0.55))
+
 # The weapon fired: a short kick back.
 func kick() -> void:
 	_kick = 1.0

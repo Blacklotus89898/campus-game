@@ -17,6 +17,8 @@ var vsync_check := CheckBox.new()
 var shadows_check := CheckBox.new()
 var shake_check := CheckBox.new()
 var fps_button := OptionButton.new()
+var hat_button := OptionButton.new()
+var level_label := Label.new()
 var scale_slider := HSlider.new()
 var extra := VBoxContainer.new() # the pause menu adds its buttons here
 var save_path := ""
@@ -29,6 +31,13 @@ func _ready() -> void:
 	title.text = "Settings"
 	title.add_theme_font_size_override("font_size", 28)
 	box.add_child(title)
+	var look := HBoxContainer.new()
+	look.add_child(level_label)
+	hat_button.item_selected.connect(func(i: int):
+		Settings.hat = hat_button.get_item_id(i)
+		_store())
+	look.add_child(hat_button)
+	box.add_child(look)
 	box.add_child(_slider_row("Mouse sensitivity", sens_slider, 0.1, 5.0, 0.05, Settings.sensitivity, func(v: float): Settings.sensitivity = v))
 	invert_check.text = "Invert mouse up/down"
 	invert_check.button_pressed = Settings.invert_y
@@ -143,7 +152,21 @@ func _slider_row(text: String, slider: HSlider, lo: float, hi: float, step_size:
 static func _fmt(v: float) -> String:
 	return str(snappedf(v, 0.01))
 
+# Hats: the unlocked ones can be picked; locked ones show the level they need.
+func refresh_hats() -> void:
+	var level := Progress.level_of(Settings.xp)
+	var bar: Array = Progress.into(Settings.xp)
+	level_label.text = "Level %d (%d / %d xp)   Hat:" % [level, bar[0], bar[1]]
+	hat_button.clear()
+	hat_button.add_item("Best unlocked", -1)
+	for i in Progress.HATS.size():
+		var open := Progress.hat_unlocked(i, level)
+		hat_button.add_item(Progress.HATS[i].name if open else "%s (level %d)" % [Progress.HATS[i].name, Progress.HATS[i].level], i)
+		hat_button.set_item_disabled(hat_button.get_item_count() - 1, not open)
+	hat_button.select(maxi(hat_button.get_item_index(Settings.hat), 0))
+
 func sync_from_settings() -> void:
+	refresh_hats()
 	sens_slider.set_value_no_signal(Settings.sensitivity)
 	fov_slider.set_value_no_signal(Settings.fov)
 	volume_slider.set_value_no_signal(Settings.volume)
