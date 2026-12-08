@@ -265,7 +265,7 @@ func _add_light_and_hud() -> void:
 		sun.shadow_enabled = Settings.shadows
 		if player.figure.hat != my_hat():
 			player.figure.set_hat(my_hat())
-			net.request_look(my_hat()))
+			net.hats.request_look(my_hat()))
 	pause_panel.closed.connect(resume)
 	hud.add_child(pause_panel)
 	var resume_button := Button.new()
@@ -1740,10 +1740,10 @@ func my_hat() -> int:
 	return Settings.hat if Progress.hat_unlocked(Settings.hat, level) else Progress.best_hat(level)
 
 func on_looks() -> void:
-	for id in net.looks:
+	for id in net.hats.looks:
 		var p := player_of(id)
 		if p != null and p.figure != null:
-			p.figure.set_hat(net.looks[id])
+			p.figure.set_hat(net.hats.looks[id])
 
 # Bank the round's xp once, when it ends: played + won (+ the wave, in zombies).
 func _tick_progress() -> void:
@@ -1785,7 +1785,7 @@ func bank_xp(earned: int, won: bool, bonus: int) -> String:
 		for h in Progress.unlocked_between(before, level):
 			lines.append("New hat: %s (Settings > Hat)" % Progress.HATS[h].name)
 		if Settings.hat < 0:
-			net.request_look(my_hat()) # wearing the best one: put the new one on
+			net.hats.request_look(my_hat()) # wearing the best one: put the new one on
 			player.figure.set_hat(my_hat())
 	if streaks.best >= 3:
 		lines.append("Best streak: %d" % streaks.best)
@@ -1803,8 +1803,8 @@ func add_remote(id: int, display_name: String, color_index := -1) -> void:
 	p.position = SPAWN
 	add_child(p)
 	remotes[id] = p
-	if net.looks.has(id):
-		p.figure.set_hat(net.looks[id])
+	if net.hats.looks.has(id):
+		p.figure.set_hat(net.hats.looks[id])
 	notify("%s joined" % display_name)
 
 func remove_remote(id: int) -> void:

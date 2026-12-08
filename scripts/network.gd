@@ -63,11 +63,15 @@ const VERSION_TAG := "CGV:"
 const REFUSE_TAG := "CGX:"
 
 var magic := NetMagic.new()
+var hats := NetLooks.new()
 
 func _init() -> void:
 	magic.name = "Magic"
 	magic.net = self
 	add_child(magic)
+	hats.name = "Looks"
+	hats.net = self
+	add_child(hats)
 
 func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -110,7 +114,7 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	local_name = clean(player_name)
 	names = {1: local_name}
 	colors = {1: game.local_color}
-	looks = {1: game.my_hat()}
+	hats.looks = {1: game.my_hat()}
 	if strike_mode:
 		strike.small = small_area
 		strike.zombies = zombie_mode
@@ -144,7 +148,7 @@ func leave() -> void:
 		game.remove_remote(id)
 	names.clear()
 	colors.clear()
-	looks.clear()
+	hats.looks.clear()
 	using.clear()
 	walls.clear()
 	wall_counts.clear()
@@ -267,7 +271,7 @@ func _on_connected() -> void:
 	if multiplayer is SceneMultiplayer:
 		(multiplayer as SceneMultiplayer).send_bytes((VERSION_TAG + version).to_utf8_buffer(), 1)
 	_rpc_hello.rpc_id(1, local_name, game.local_color, game.local_team)
-	_rpc_look.rpc_id(1, game.my_hat())
+	hats._rpc_look.rpc_id(1, game.my_hat())
 
 func _on_failed() -> void:
 	leave()
@@ -322,7 +326,7 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 		_rpc_joined.rpc_id(other, id, names[id], colors[id])
 	game.add_remote(id, names[id], colors[id])
 	ready_peers.append(id)
-	broadcast_looks()
+	hats.broadcast_looks()
 	_rpc_round.rpc_id(id, round.phase, round.left, round.number, scores, false)
 	if not strike_mode:
 		_rpc_party.rpc_id(id, party.to_array())
@@ -462,7 +466,7 @@ func _add_bot(team: int) -> int:
 	_next_bot += 1
 	names[id] = label
 	colors[id] = 0
-	looks[id] = rng_looks.randi_range(0, Progress.HATS.size() - 1)
+	hats.looks[id] = hats.rng_looks.randi_range(0, Progress.HATS.size() - 1)
 	game.add_remote(id, label, 0)
 	var body: Player = game.remotes[id]
 	body.puppet = false # the host moves it
@@ -474,7 +478,7 @@ func _add_bot(team: int) -> int:
 		strike.hp[id] = strike.start_hp(id) if strike.phase == Strike.WARMUP else 0
 	for other in ready_peers:
 		_rpc_joined.rpc_id(other, id, label, 0)
-	broadcast_looks()
+	hats.broadcast_looks()
 	return id
 
 func host_teleport_bot(id: int, spot: Vector3) -> void:
@@ -484,7 +488,7 @@ func host_teleport_bot(id: int, spot: Vector3) -> void:
 
 func remove_bot(id: int) -> void:
 	bots.erase(id)
-	looks.erase(id)
+	hats.looks.erase(id)
 	states.erase(id)
 	hoppers.erase(id)
 	using.erase(id)
@@ -1363,42 +1367,6 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 			game.on_local_score() # free modes: a scoring hit counts for streaks
 	else:
 		game.add_splat(to, normal, Paint.HOLE_COLOR)
-
-# --- looks (hats) ---------------------------------------------------------------
-
-var looks: Dictionary = {} # id -> Progress.HATS index, on every peer
-var rng_looks := RandomNumberGenerator.new()
-
-@rpc("any_peer", "reliable")
-func _rpc_look(hat: int) -> void:
-	if multiplayer.is_server():
-		host_look(multiplayer.get_remote_sender_id(), hat)
-
-func host_look(sender: int, hat: int) -> bool:
-	if hat < 0 or hat >= Progress.HATS.size():
-		return false
-	looks[sender] = hat
-	broadcast_looks()
-	return true
-
-func request_look(hat: int) -> void:
-	if multiplayer.is_server():
-		host_look(1, hat)
-	elif is_online():
-		_rpc_look.rpc_id(1, hat)
-
-func broadcast_looks() -> void:
-	for id in ready_peers:
-		_rpc_looks.rpc_id(id, looks)
-	apply_looks(looks)
-
-@rpc("authority", "reliable")
-func _rpc_looks(all: Dictionary) -> void:
-	apply_looks(all)
-
-func apply_looks(all: Dictionary) -> void:
-	looks = all.duplicate()
-	game.on_looks()
 
 # Host: cars driven fast enough hit walkers. Called every physics frame.
 func host_check_rams(at := now()) -> void:

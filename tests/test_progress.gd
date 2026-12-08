@@ -20,10 +20,10 @@ func run(t) -> void:
 	await h.wait_until(func(): return host.net.ready_peers.size() == 1 and a.net.names.size() == 2, 400)
 	var a_id := a.multiplayer.get_unique_id()
 	# Hats travel: A puts on a cap, the host sees it.
-	a.net.request_look(1)
+	a.net.hats.request_look(1)
 	await h.wait_until(func(): return host.remotes.has(a_id) and host.remotes[a_id].figure.hat == 1, 200)
-	t.check(host.remotes[a_id].figure.hat == 1 and host.net.looks.get(a_id, -1) == 1, "a hat shows on other screens")
-	t.check(not host.net.host_look(a_id, 99), "no hat that does not exist")
+	t.check(host.remotes[a_id].figure.hat == 1 and host.net.hats.looks.get(a_id, -1) == 1, "a hat shows on other screens")
+	t.check(not host.net.hats.host_look(a_id, 99), "no hat that does not exist")
 
 	# A round ends with the host ahead: xp banked once, a win counted, a level reached.
 	host.net.round.phase = Round.RUNNING
