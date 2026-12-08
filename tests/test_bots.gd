@@ -125,7 +125,7 @@ func run(t) -> void:
 	t.check(attackers.has(s.carrier), "an attacking bot picks up the dropped bomb (carrier %d)" % s.carrier)
 	h.close_all()
 
+# Game time, not wall time: a busy machine (the full test run) runs fewer physics steps a second.
 func _wait(t, seconds: float) -> void:
-	var end := Time.get_ticks_msec() + int(seconds * 1000.0)
-	while Time.get_ticks_msec() < end:
+	for i in int(seconds * Engine.physics_ticks_per_second):
 		await t.physics_frame
