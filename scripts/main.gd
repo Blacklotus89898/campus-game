@@ -1,7 +1,7 @@
 class_name Main
 extends Node
 
-const VERSION := "0.27.0"
+const VERSION := "0.28.0"
 ## Menu and game lifecycle.
 
 var game: Game

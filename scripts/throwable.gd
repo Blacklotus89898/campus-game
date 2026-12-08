@@ -15,6 +15,9 @@ const FIRE_RADIUS := 3.5
 const FIRE_TIME := 7.0
 const FIRE_TICK := 0.5 # s between burns
 const FIRE_DAMAGE := 10 # per tick
+const DECOY_TIME := 6.0 # seconds of fake gunfire
+const DECOY_HEAR := 40.0 # bots this close turn to look
+const DECOY_LOOK := 2.5 # seconds a bot stares at it
 
 # The flight: points every STEP seconds until the fuse ends; it bounces off whatever it hits.
 static func flight(from: Vector3, dir: Vector3, space: PhysicsDirectSpaceState3D, exclude: Array[RID] = []) -> Array[Vector3]:

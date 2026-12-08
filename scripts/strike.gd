@@ -37,11 +37,13 @@ const NO_UTILITY := 0
 const SMOKE := 1
 const FLASH := 2
 const FIRE := 3
-const UTILITY_NAMES: Array[String] = ["", "Smoke", "Flash", "Fire"]
-const UTILITY_PRICES: Array[int] = [0, 300, 200, 400]
+const DECOY := 4
+const UTILITY_NAMES: Array[String] = ["", "Smoke", "Flash", "Fire", "Decoy"]
+const UTILITY_PRICES: Array[int] = [0, 300, 200, 400, 200]
 const BUY_SMOKE := 5 # buy() choices after the weapons (Weapon.TABLE.size())
 const BUY_FLASH := 6
 const BUY_FIRE := 7
+const BUY_DECOY := 8
 # Zombie waves: people (Blue) against bot zombies (Orange). No bomb, no side swap. Clear a wave (or outlast
 # the clock) and the next, bigger one comes after the buy time; the run ends when every person is down.
 const SURVIVORS := BLUE
@@ -265,8 +267,8 @@ func mvp() -> int:
 func buy(id: int, want: int) -> bool:
 	if phase != WARMUP or not teams.has(id):
 		return false
-	if want == BUY_SMOKE or want == BUY_FLASH or want == BUY_FIRE:
-		var kind := SMOKE if want == BUY_SMOKE else (FLASH if want == BUY_FLASH else FIRE)
+	if want >= BUY_SMOKE and want <= BUY_DECOY:
+		var kind := [SMOKE, FLASH, FIRE, DECOY][want - BUY_SMOKE] as int
 		if utility.get(id, NO_UTILITY) != NO_UTILITY or money.get(id, 0) < UTILITY_PRICES[kind]:
 			return false
 		money[id] = money[id] - UTILITY_PRICES[kind]

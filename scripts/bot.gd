@@ -51,6 +51,8 @@ var hide_left := 0.0
 var hide_dir := Vector2.ZERO
 var route: Array[Vector3] = [] # stair points still to walk through
 var route_to := Vector2i(-1, -1) # (building index, level) the route leads to
+var lure := Vector3.INF # a decoy this bot turned to look at
+var lure_left := 0.0
 var perch: Array = [] # [position, outward direction (x, z)] of the window this defender holds, or []
 
 func _init(bot_id: int, session: NetSession, player: Player) -> void:
@@ -68,9 +70,19 @@ func teleport(spot: Vector3) -> void:
 	target = 0
 	blind_left = 0.0
 	hide_left = 0.0
+	lure_left = 0.0
 	route.clear()
 	route_to = Vector2i(-1, -1)
 	net.history.erase(id)
+
+# A decoy went off: an enemy's, close enough, and nobody to shoot: stop and look that way.
+func hear(at: Vector3, thrower: int) -> void:
+	var s := net.strike
+	if not s.is_alive(id) or s.teams.get(thrower, -1) == s.teams.get(id, -2) or target != 0:
+		return
+	if body.global_position.distance_to(at) <= Throwable.DECOY_HEAR:
+		lure = at
+		lure_left = Throwable.DECOY_LOOK
 
 func flash(at: Vector3) -> void:
 	var eye := body.global_position + Vector3.UP * 1.4
@@ -126,6 +138,11 @@ func update(delta: float) -> void:
 		else:
 			_fight(enemy, delta)
 			return
+	if lure_left > 0.0:
+		lure_left -= delta
+		_face(Vector2(lure.x - body.global_position.x, lure.z - body.global_position.z))
+		body.step(Vector2.ZERO, false, delta)
+		return
 	_go(delta)
 
 # Some defenders hold a window upstairs that sees their site.

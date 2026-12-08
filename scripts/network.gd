@@ -880,6 +880,11 @@ func detonate(kind: int, at: Vector3, thrower := 0) -> void:
 				return
 		fires.append([at, now() + Throwable.FIRE_TIME, thrower])
 		game.add_fire(at)
+	elif kind == Strike.DECOY:
+		game.add_decoy(at)
+		if multiplayer.is_server():
+			for id in bots:
+				bots[id].hear(at, thrower)
 	elif kind == Strike.FLASH:
 		game.on_flash(at)
 		if multiplayer.is_server():

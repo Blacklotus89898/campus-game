@@ -424,6 +424,12 @@ func show_throw(_sender: int, kind: int, points: Array) -> void:
 		ball.queue_free()
 		net.detonate(kind, at, _sender))
 
+var decoys: Array = [] # [where, next fake shot at, ends at]: plays gunfire, makes nothing happen
+
+func add_decoy(at: Vector3) -> void:
+	var t := NetSession.now()
+	decoys.append([at, t, t + Throwable.DECOY_TIME])
+
 func add_smoke(at: Vector3) -> void:
 	var cloud := Node3D.new()
 	var material := StandardMaterial3D.new()
@@ -515,6 +521,12 @@ func _tick_effects(delta: float) -> void:
 			f[2].scale.y = 0.85 + 0.15 * sin(t * 13.0 + f[0].x)
 	fire_nodes = fire_nodes.filter(func(f): return f[1] > t)
 	net.expire_smokes()
+	for d in decoys:
+		if t >= d[1] and t < d[2]:
+			d[1] = t + (randf_range(0.08, 0.14) if randf() < 0.6 else randf_range(0.5, 1.1)) # bursts and pauses
+			sfx.play("shot", Sfx.volume_for(player.global_position.distance_to(d[0])))
+			add_puff(d[0] + Vector3.UP * 0.3, Color(1.0, 0.85, 0.4))
+	decoys = decoys.filter(func(d): return d[2] > t)
 	if blind_left > 0.0:
 		blind_left = maxf(blind_left - delta, 0.0)
 		flash.color = Color(1, 1, 1, clampf(blind_left / 1.2, 0.0, 1.0))
@@ -1078,6 +1090,7 @@ func strike_status_text() -> String:
 		menu.append("%d Smoke $%d" % [Strike.BUY_SMOKE + 1, Strike.UTILITY_PRICES[Strike.SMOKE]])
 		menu.append("%d Flash $%d" % [Strike.BUY_FLASH + 1, Strike.UTILITY_PRICES[Strike.FLASH]])
 		menu.append("%d Fire $%d" % [Strike.BUY_FIRE + 1, Strike.UTILITY_PRICES[Strike.FIRE]])
+		menu.append("%d Decoy $%d" % [Strike.BUY_DECOY + 1, Strike.UTILITY_PRICES[Strike.DECOY]])
 		line += "\nBUY: " + "   ".join(menu)
 	if s.bomb == Strike.PLANTED:
 		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
@@ -1111,6 +1124,7 @@ func zombie_status_text() -> String:
 		menu.append("%d Smoke $%d" % [Strike.BUY_SMOKE + 1, Strike.UTILITY_PRICES[Strike.SMOKE]])
 		menu.append("%d Flash $%d" % [Strike.BUY_FLASH + 1, Strike.UTILITY_PRICES[Strike.FLASH]])
 		menu.append("%d Fire $%d" % [Strike.BUY_FIRE + 1, Strike.UTILITY_PRICES[Strike.FIRE]])
+		menu.append("%d Decoy $%d" % [Strike.BUY_DECOY + 1, Strike.UTILITY_PRICES[Strike.DECOY]])
 		line += "
 BUY: " + "   ".join(menu)
 	elif s.phase == Strike.LIVE:
@@ -1492,7 +1506,7 @@ func _physics_process(delta: float) -> void:
 	if want_use != _using:
 		_using = want_use
 		net.request_use(want_use)
-	for i in 8:
+	for i in 9:
 		if Input.is_action_just_pressed("buy%d" % (i + 1)) and keys and not radio_open and _radio_block == 0.0:
 			if net.strike_mode or i < Weapon.TABLE.size():
 				net.request_buy(i)
