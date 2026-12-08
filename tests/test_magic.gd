@@ -35,8 +35,8 @@ func run(t) -> void:
 	await h.wait_until(func(): return host.remotes.has(a_id) and host.remotes[a_id].global_position.distance_to(spot + Vector3(0, 0, -12)) < 0.5, 300)
 	var eye := spot + Vector3.UP * 1.4
 	var target: Vector3 = a.player.global_position
-	t.check(host.net.host_spell(1, Magic.FIREBALL, eye, target + Vector3.UP * 1.0 - eye), "the host casts a fireball")
-	t.check(not host.net.host_spell(1, Magic.FIREBALL, eye, target - eye), "not again straight away")
+	t.check(host.net.magic.host_spell(1, Magic.FIREBALL, eye, target + Vector3.UP * 1.0 - eye), "the host casts a fireball")
+	t.check(not host.net.magic.host_spell(1, Magic.FIREBALL, eye, target - eye), "not again straight away")
 	var y0: float = a.player.global_position.y
 	var thrown := false
 	for i in 120:
@@ -51,35 +51,35 @@ func run(t) -> void:
 	# A blast from A at the host, after the gate lets the host be scored again.
 	await h.wait_until(func(): return false, 70)
 	var a_eye := a.player.global_position + Vector3.UP * 1.4
-	a.net.request_spell(Magic.BLAST, a_eye, host.player.global_position + Vector3.UP * 1.0 - a_eye)
+	a.net.magic.request_spell(Magic.BLAST, a_eye, host.player.global_position + Vector3.UP * 1.0 - a_eye)
 	await h.wait_until(func(): return host.net.scores.get(a_id, 0) == 1, int((Magic.DELAY[Magic.BLAST] + 1.0) * 60))
 	t.check(host.net.scores.get(a_id, 0) == 1, "a client's blast scores after its delay")
-	t.check(not host.net.host_spell(a_id, Magic.FIREBALL, Vector3(500, 0, 500), Vector3(0, 0, -1)), "a cast from far from the caster is refused")
+	t.check(not host.net.magic.host_spell(a_id, Magic.FIREBALL, Vector3(500, 0, 500), Vector3(0, 0, -1)), "a cast from far from the caster is refused")
 	# Runes: walk onto one and it is yours.
-	host.net.host_tick_runes(0.0)
-	t.check(host.net.runes.size() == host.pack_spots.size() and not host.net.runes.has(0), "every pack spot has a rune")
-	await h.wait_until(func(): return a.net.runes == host.net.runes, 100)
-	t.check(a.net.runes == host.net.runes, "clients see the runes (%s vs %s)" % [a.net.runes, host.net.runes])
-	host.net.runes[0] = Magic.HASTE
+	host.net.magic.host_tick_runes(0.0)
+	t.check(host.net.magic.runes.size() == host.pack_spots.size() and not host.net.magic.runes.has(0), "every pack spot has a rune")
+	await h.wait_until(func(): return a.net.magic.runes == host.net.magic.runes, 100)
+	t.check(a.net.magic.runes == host.net.magic.runes, "clients see the runes (%s vs %s)" % [a.net.magic.runes, host.net.magic.runes])
+	host.net.magic.runes[0] = Magic.HASTE
 	host.player.global_position = host.pack_spots[0]
-	host.net.host_tick_runes(0.0)
-	t.check(host.net.hasted(1) and host.net.runes[0] == 0, "taking a haste rune")
+	host.net.magic.host_tick_runes(0.0)
+	t.check(host.net.magic.hasted(1) and host.net.magic.runes[0] == 0, "taking a haste rune")
 	var w0 := Magic.wait_of(Magic.BLAST, true)
 	t.check(w0 < Magic.WAIT[Magic.BLAST] * 0.5, "haste cuts the wait")
 	host.player.global_position = spot
 	await t.frames(3)
-	host.net.spell_ready.clear()
+	host.net.magic.spell_ready.clear()
 	var t0 := NetSession.now()
-	t.check(host.net.host_spell(1, Magic.BLAST, eye, Vector3(0, -0.2, -1), t0), "cast while hasted")
-	t.check(host.net.host_spell(1, Magic.BLAST, eye, Vector3(0, -0.2, -1), t0 + w0 + 0.01), "and again after the short wait")
-	host.net.spells.clear()
+	t.check(host.net.magic.host_spell(1, Magic.BLAST, eye, Vector3(0, -0.2, -1), t0), "cast while hasted")
+	t.check(host.net.magic.host_spell(1, Magic.BLAST, eye, Vector3(0, -0.2, -1), t0 + w0 + 0.01), "and again after the short wait")
+	host.net.magic.spells.clear()
 	# Shield: soaks one burst.
-	host.net.buffs[a_id] = [Magic.SHIELD, 0.0]
-	t.check(host.net.take_shield(a_id) and not host.net.take_shield(a_id), "a shield is used once")
+	host.net.magic.buffs[a_id] = [Magic.SHIELD, 0.0]
+	t.check(host.net.magic.take_shield(a_id) and not host.net.magic.take_shield(a_id), "a shield is used once")
 	# Power: the next spell is bigger.
-	host.net.buffs[1] = [Magic.POWER, 0.0]
-	host.net.spell_ready.clear()
-	host.net.host_spell(1, Magic.FIREBALL, eye, Vector3(0, -0.2, -1), t0 + 50.0)
-	t.check(host.net.spells.size() == 1 and host.net.spells[0][4] > 1.0 and not host.net.buffs.has(1), "power makes one spell bigger")
+	host.net.magic.buffs[1] = [Magic.POWER, 0.0]
+	host.net.magic.spell_ready.clear()
+	host.net.magic.host_spell(1, Magic.FIREBALL, eye, Vector3(0, -0.2, -1), t0 + 50.0)
+	t.check(host.net.magic.spells.size() == 1 and host.net.magic.spells[0][4] > 1.0 and not host.net.magic.buffs.has(1), "power makes one spell bigger")
 	t.check(Magic.caught(Magic.FIREBALL, Vector3.ZERO, {5: Vector3(5, 0, 0)}, Magic.POWER_SIZE) == [5] and Magic.caught(Magic.FIREBALL, Vector3.ZERO, {5: Vector3(5, 0, 0)}).is_empty(), "a bigger burst reaches further")
 	h.close_all()

@@ -21,8 +21,8 @@ func run(t) -> void:
 	a.teleport(Vector3(-20, 0.2, 30))
 	b.teleport(Vector3(20, 0.2, 30))
 	await t.frames(10)
-	host.net.spells.append([Magic.BLAST, b.body.global_position, ids[0], NetSession.now() + Magic.DELAY[Magic.BLAST]])
-	var c: Vector3 = host.net.spells[0][1]
+	host.net.magic.spells.append([Magic.BLAST, b.body.global_position, ids[0], NetSession.now() + Magic.DELAY[Magic.BLAST]])
+	var c: Vector3 = host.net.magic.spells[0][1]
 	var out := false
 	for i in int(Magic.DELAY[Magic.BLAST] * 60) - 5:
 		await t.physics_frame
@@ -31,14 +31,14 @@ func run(t) -> void:
 			out = true
 			break
 	t.check(out, "a bot dashes out of a blast ring")
-	host.net.spells.clear()
+	host.net.magic.spells.clear()
 
 	# Left to fight, they score on each other.
 	var cast := 0
 	for i in 60 * 20:
 		await t.physics_frame
 		host.net.round.left = 120.0
-		cast = maxi(cast, host.net.spell_ready.size())
+		cast = maxi(cast, host.net.magic.spell_ready.size())
 		if host.net.scores.get(ids[0], 0) + host.net.scores.get(ids[1], 0) >= 3:
 			break
 	var total: int = host.net.scores.get(ids[0], 0) + host.net.scores.get(ids[1], 0)

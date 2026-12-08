@@ -296,7 +296,7 @@ func minimap_blips() -> Array:
 			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Color(0.2, 0.9, 0.3)})
 	for i in rune_nodes.size():
 		if rune_nodes[i].visible:
-			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Magic.RUNE_COLORS[net.runes[i]] if i < net.runes.size() and net.runes[i] != 0 else Color.WHITE})
+			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Magic.RUNE_COLORS[net.magic.runes[i]] if i < net.magic.runes.size() and net.magic.runes[i] != 0 else Color.WHITE})
 	for cloud in smokes:
 		out.append({pos = Vector2(cloud[0].x, cloud[0].z), kind = "ring", size = Throwable.SMOKE_RADIUS, color = Color(0.8, 0.8, 0.8)})
 	if not strike and net.party.mode == Party.HILL and not hill_spots().is_empty():
@@ -372,8 +372,8 @@ func try_spell(kind: int) -> bool:
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	var point: Vector3 = hit.position if not hit.is_empty() else from - camera.global_transform.basis.z * 150.0
 	var eye := player.global_position + Vector3.UP * 1.4
-	spell_ready[kind] = NetSession.now() + Magic.wait_of(kind, net.hasted(multiplayer.get_unique_id()))
-	net.request_spell(kind, eye, point - eye)
+	spell_ready[kind] = NetSession.now() + Magic.wait_of(kind, net.magic.hasted(multiplayer.get_unique_id()))
+	net.magic.request_spell(kind, eye, point - eye)
 	return true
 
 func show_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float) -> void:
@@ -405,7 +405,7 @@ func show_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float
 		tween.tween_property(ring, "scale", Vector3.ONE, maxf(delay, 0.02))
 		tween.tween_callback(ring.queue_free)
 	if caster == multiplayer.get_unique_id():
-		spell_ready[kind] = maxf(spell_ready.get(kind, 0.0), NetSession.now() + Magic.wait_of(kind, net.hasted(caster)) - 0.1)
+		spell_ready[kind] = maxf(spell_ready.get(kind, 0.0), NetSession.now() + Magic.wait_of(kind, net.magic.hasted(caster)) - 0.1)
 
 func show_burst(kind: int, center: Vector3, size := 1.0) -> void:
 	shake_near(center, 25.0, 0.45 * size)
@@ -427,7 +427,7 @@ func magic_status_text() -> String:
 		var left: float = spell_ready.get(kind, 0.0) - NetSession.now()
 		parts.append("%s %s %s" % ["G" if kind == Magic.FIREBALL else "F", Magic.NAMES[kind], "ready" if left <= 0.0 else "%.1f s" % left])
 	parts.append("Q stone wall   C dash (+Space: up)")
-	var b: Array = net.buffs.get(multiplayer.get_unique_id(), [0, 0.0])
+	var b: Array = net.magic.buffs.get(multiplayer.get_unique_id(), [0, 0.0])
 	if b[0] == Magic.HASTE:
 		parts.append("HASTE %d s" % ceili(b[1] - NetSession.now()))
 	elif b[0] != 0:

@@ -187,7 +187,7 @@ func _magic(delta: float) -> void:
 		return
 	fire_left = maxf(fire_left - delta, 0.0)
 	var here := Vector2(body.global_position.x, body.global_position.z)
-	for spell in net.spells:
+	for spell in net.magic.spells:
 		var c: Vector3 = spell[1]
 		if spell[0] == Magic.BLAST and spell[2] != id and here.distance_to(Vector2(c.x, c.z)) < Magic.RADIUS[Magic.BLAST] + 1.0:
 			var away := (here - Vector2(c.x, c.z)).normalized() if here.distance_to(Vector2(c.x, c.z)) > 0.1 else Vector2(1, 0)
@@ -233,12 +233,12 @@ func _magic(delta: float) -> void:
 	var now := NetSession.now()
 	if to.length() > SPELL_MIN:
 		# A blast where they stand (they may walk out), else a fireball led a little ahead.
-		if rng.randf() < 0.5 and net.host_spell(id, Magic.BLAST, eye, enemy.global_position + Vector3.UP * 0.3 - eye, now):
+		if rng.randf() < 0.5 and net.magic.host_spell(id, Magic.BLAST, eye, enemy.global_position + Vector3.UP * 0.3 - eye, now):
 			fire_left = 0.4
 			return
 		var lead := enemy.velocity * minf(to.length() / Magic.SPEED[Magic.FIREBALL], 1.0) * 0.6
 		var aim := Weapon.bend((chest + Vector3(lead.x, 0.0, lead.z) - eye).normalized(), AIM_ERROR, rng)
-		if net.host_spell(id, Magic.FIREBALL, eye, aim, now):
+		if net.magic.host_spell(id, Magic.FIREBALL, eye, aim, now):
 			fire_left = 0.4
 			return
 	var error := (AIM_ERROR + (0.03 if enemy.velocity.length() > 2.0 else 0.0)) * (1.0 + to.length() / AIM_FALLOFF)
@@ -247,12 +247,12 @@ func _magic(delta: float) -> void:
 
 # The closest rune on offer within `reach` (Vector3.INF if none), unless this bot already holds one.
 func _near_rune(reach: float) -> Vector3:
-	if net.buffs.has(id):
+	if net.magic.buffs.has(id):
 		return Vector3.INF
 	var best := Vector3.INF
 	var best_d := reach
-	for i in net.runes.size():
-		if net.runes[i] == 0 or i >= net.game.pack_spots.size():
+	for i in net.magic.runes.size():
+		if net.magic.runes[i] == 0 or i >= net.game.pack_spots.size():
 			continue
 		var d := net.game.pack_spots[i].distance_to(body.global_position)
 		if d < best_d:
