@@ -376,7 +376,7 @@ func _throw_at(at: Vector3) -> bool:
 	var d := Vector2(at.x - eye.x, at.z - eye.z).length()
 	if d < THROW_MIN or d > THROW_MAX:
 		return false
-	if not net.host_throw(id, eye, best_lob(eye, at, body.get_world_3d().direct_space_state, [body.get_rid()])):
+	if not net.throws.host_throw(id, eye, best_lob(eye, at, body.get_world_3d().direct_space_state, [body.get_rid()])):
 		return false
 	if kind == Strike.FLASH:
 		hide_left = HIDE_TIME
@@ -387,7 +387,7 @@ func _eye() -> Vector3:
 	return body.global_position + Vector3.UP * 1.4
 
 func _can_see_point(eye: Vector3, at: Vector3, who: Node) -> bool:
-	if Throwable.smoked(eye, at, net.smokes):
+	if Throwable.smoked(eye, at, net.throws.smokes):
 		return false
 	var query := PhysicsRayQueryParameters3D.create(eye, at)
 	query.exclude = [body.get_rid()]
@@ -440,7 +440,7 @@ func _fight(enemy: Player, delta: float) -> void:
 func _objective() -> Array:
 	var s := net.strike
 	# Standing in a fire: get out first (straight away from its centre).
-	var burning := Throwable.fire_at(body.global_position, net.fires)
+	var burning := Throwable.fire_at(body.global_position, net.throws.fires)
 	if not burning.is_empty():
 		var away := Vector2(body.global_position.x - burning[0].x, body.global_position.z - burning[0].z)
 		if away.length() < 0.1:

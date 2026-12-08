@@ -353,7 +353,7 @@ func try_throw() -> void:
 		return
 	var aim := -camera.global_transform.basis.z
 	aim.y += 0.25 # a little upwards: a lob
-	net.request_throw(player.global_position + Vector3.UP * 1.5, aim.normalized())
+	net.throws.request_throw(player.global_position + Vector3.UP * 1.5, aim.normalized())
 
 # --- magic -------------------------------------------------------------------
 
@@ -457,7 +457,7 @@ func show_throw(_sender: int, kind: int, points: Array) -> void:
 	var at: Vector3 = points[points.size() - 1]
 	tween.tween_callback(func():
 		ball.queue_free()
-		net.detonate(kind, at, _sender))
+		net.throws.detonate(kind, at, _sender))
 
 var decoys: Array = [] # [where, next fake shot at, ends at]: plays gunfire, makes nothing happen
 
@@ -539,7 +539,7 @@ func on_flash(at: Vector3) -> void:
 	query.exclude = [player.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	var clear: bool = hit.is_empty() or hit.position.distance_to(at) < 0.6
-	var t := Throwable.blind_time(eye, -camera.global_transform.basis.z, at, clear and not Throwable.smoked(eye, at, net.smokes))
+	var t := Throwable.blind_time(eye, -camera.global_transform.basis.z, at, clear and not Throwable.smoked(eye, at, net.throws.smokes))
 	sfx.play("boom", Sfx.volume_for(eye.distance_to(at)))
 	shake_near(at, 15.0, 0.25)
 	if t > 0.0:
@@ -562,7 +562,7 @@ func _tick_effects(delta: float) -> void:
 		elif is_instance_valid(f[2]): # flicker
 			f[2].scale.y = 0.85 + 0.15 * sin(t * 13.0 + f[0].x)
 	fire_nodes = fire_nodes.filter(func(f): return f[1] > t)
-	net.expire_smokes()
+	net.throws.expire_smokes()
 	for d in decoys:
 		if t >= d[1] and t < d[2]:
 			d[1] = t + (randf_range(0.08, 0.14) if randf() < 0.6 else randf_range(0.5, 1.1)) # bursts and pauses
@@ -900,12 +900,12 @@ func on_round(fresh: bool) -> void:
 			if is_instance_valid(cloud[2]):
 				cloud[2].queue_free()
 		smokes.clear()
-		net.smokes.clear()
+		net.throws.smokes.clear()
 		for f in fire_nodes:
 			if is_instance_valid(f[2]):
 				f[2].queue_free()
 		fire_nodes.clear()
-		net.fires.clear()
+		net.throws.fires.clear()
 		blind_left = 0.0
 		hopper = Paint.Hopper.new(_my_weapon())
 		for p in [player] + remotes.values():

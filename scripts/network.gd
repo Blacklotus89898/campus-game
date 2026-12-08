@@ -63,6 +63,7 @@ const VERSION_TAG := "CGV:"
 const REFUSE_TAG := "CGX:"
 
 var magic := NetMagic.new()
+var throws := NetThrows.new()
 var walling := NetWalls.new()
 var melee := NetMelee.new()
 var chat := NetChat.new()
@@ -72,6 +73,9 @@ func _init() -> void:
 	magic.name = "Magic"
 	magic.net = self
 	add_child(magic)
+	throws.name = "Throws"
+	throws.net = self
+	add_child(throws)
 	walling.name = "Walls"
 	walling.net = self
 	add_child(walling)
@@ -678,7 +682,7 @@ func _tick_strike(delta: float) -> void:
 	host_strike_use(delta)
 	if strike.phase == Strike.LIVE:
 		host_check_packs(delta)
-		host_burn(delta)
+		throws.host_burn(delta)
 		host_track_bomb()
 	var event := strike.tick(delta)
 	if event == "next_round" or event == "match_reset":
@@ -855,104 +859,6 @@ func host_buy(sender: int, want: int) -> bool:
 	hoppers.erase(sender)
 	broadcast_strike(false)
 	return true
-
-# --- smoke and flash -------------------------------------------------------------
-
-var smokes: Array = [] # [centre, ends at] on every peer; the host's list also hides players from bots
-var fires: Array = [] # [centre, ends at, thrower] on every peer; the host burns players in them
-var _burn_left := 0.0
-
-func request_throw(from: Vector3, dir: Vector3) -> void:
-	if multiplayer.is_server():
-		host_throw(1, from, dir)
-	elif is_online():
-		_rpc_throw_send.rpc_id(1, from, dir)
-
-@rpc("any_peer", "reliable")
-func _rpc_throw_send(from: Vector3, dir: Vector3) -> void:
-	if multiplayer.is_server():
-		host_throw(multiplayer.get_remote_sender_id(), from, dir)
-
-func host_throw(sender: int, from: Vector3, dir: Vector3) -> bool:
-	if not strike_mode or (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)):
-		return false
-	if not from.is_finite() or not dir.is_finite() or dir.length() < 0.5 or not _on_foot(sender):
-		return false
-	var body := game.player_of(sender)
-	if body == null or body.global_position.distance_to(from) > Paint.MAX_ORIGIN_DISTANCE:
-		return false
-	var kind := strike.take_utility(sender)
-	if kind == Strike.NO_UTILITY:
-		return false
-	var points := Throwable.flight(from, dir, game.get_world_3d().direct_space_state, [body.get_rid()])
-	for id in ready_peers:
-		_rpc_throw.rpc_id(id, sender, kind, points)
-	apply_throw(sender, kind, points)
-	broadcast_strike(false)
-	return true
-
-@rpc("authority", "reliable")
-func _rpc_throw(sender: int, kind: int, points: Array) -> void:
-	apply_throw(sender, kind, points)
-
-func apply_throw(sender: int, kind: int, points: Array) -> void:
-	game.show_throw(sender, kind, points)
-
-# Called on every peer when a throwable goes off (after its flight).
-func detonate(kind: int, at: Vector3, thrower := 0) -> void:
-	if kind == Strike.SMOKE:
-		smokes.append([at, now() + Throwable.SMOKE_TIME])
-		game.add_smoke(at)
-		var out := fires.filter(func(f): return Throwable.doused(f[0], at))
-		if not out.is_empty():
-			fires = fires.filter(func(f): return not Throwable.doused(f[0], at))
-			game.douse_fires(at)
-	elif kind == Strike.FIRE:
-		for c in smokes:
-			if Throwable.doused(at, c[0]):
-				game.add_puff(at, Color(0.7, 0.7, 0.7))
-				return
-		fires.append([at, now() + Throwable.FIRE_TIME, thrower])
-		game.add_fire(at)
-	elif kind == Strike.DECOY:
-		game.add_decoy(at)
-		if multiplayer.is_server():
-			for id in bots:
-				bots[id].hear(at, thrower)
-	elif kind == Strike.FLASH:
-		game.on_flash(at)
-		if multiplayer.is_server():
-			for id in bots:
-				bots[id].flash(at)
-
-func expire_smokes() -> void:
-	var t := now()
-	smokes = smokes.filter(func(c): return c[1] > t)
-	fires = fires.filter(func(f): return f[1] > t)
-
-# Host: every FIRE_TICK, hurt enemies of the thrower standing in a fire.
-func host_burn(delta: float, at := now()) -> void:
-	if fires.is_empty():
-		_burn_left = 0.0
-		return
-	_burn_left -= delta
-	if _burn_left > 0.0:
-		return
-	_burn_left = Throwable.FIRE_TICK
-	var hurt := false
-	for id in strike.teams.keys():
-		var body := game.player_of(id)
-		if body == null or not strike.is_alive(id) or (id != 1 and states.has(id) and states[id][3] != -1):
-			continue
-		var f := Throwable.fire_at(body.global_position, fires.filter(func(x): return x[1] > at))
-		if f.is_empty():
-			continue
-		var before: int = strike.hp[id]
-		if strike.burn(f[2], id, Throwable.FIRE_DAMAGE):
-			_host_kill(f[2], id)
-		hurt = hurt or strike.hp[id] < before
-	if hurt:
-		broadcast_strike(false)
 
 # Extra money for downing a big zombie.
 func _bounty(victim: int) -> int:

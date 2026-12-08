@@ -60,14 +60,14 @@ func run(t) -> void:
 	await h.wait_until(func(): return a.net.strike.phase == Strike.LIVE)
 	a.player.global_position = Vector3(0, 0.1, 29)
 	await h.wait_until(func(): return host.net.states.has(a_id) and host.net.states[a_id][1].distance_to(Vector3(0, 0.1, 29)) < 1.5 and host.remotes[a_id].global_position.distance_to(Vector3(0, 0.1, 29)) < 1.5)
-	a.net.request_throw(Vector3(0, 1.6, 29), Vector3(1, 0.3, 0).normalized())
+	a.net.throws.request_throw(Vector3(0, 1.6, 29), Vector3(1, 0.3, 0).normalized())
 	t.check(await h.wait_until(func(): return a.smokes.size() == 1 and host.smokes.size() == 1, 400), "the smoke goes off for everyone")
-	t.check(hs.utility[a_id] == Strike.NO_UTILITY and host.net.smokes.size() == 1, "used up; the host knows where the smoke is")
+	t.check(hs.utility[a_id] == Strike.NO_UTILITY and host.net.throws.smokes.size() == 1, "used up; the host knows where the smoke is")
 	var cloud: Vector3 = host.smokes[0][0]
 	t.check(cloud.x > 3.0 and absf(cloud.z - 29.0) < 1.0, "it landed where it was thrown (%s)" % str(cloud))
-	t.check(not host.net.host_throw(a_id, Vector3(0, 1.6, 29), Vector3.RIGHT), "cannot throw again")
-	t.check(not host.net.host_throw(424242, Vector3(0, 1.6, 29), Vector3.RIGHT), "strangers cannot throw")
-	t.check(not host.net.host_throw(1, Vector3(0, 1.6, 29), Vector3.RIGHT), "nothing bought, nothing thrown")
+	t.check(not host.net.throws.host_throw(a_id, Vector3(0, 1.6, 29), Vector3.RIGHT), "cannot throw again")
+	t.check(not host.net.throws.host_throw(424242, Vector3(0, 1.6, 29), Vector3.RIGHT), "strangers cannot throw")
+	t.check(not host.net.throws.host_throw(1, Vector3(0, 1.6, 29), Vector3.RIGHT), "nothing bought, nothing thrown")
 	# Flash right in front of the host's camera.
 	var cam := host.camera
 	host.on_flash(cam.global_position - cam.global_transform.basis.z * 6.0)
@@ -76,5 +76,5 @@ func run(t) -> void:
 	t.check(host.flash.color.a > 0.5 and host.flash.color.r > 0.9, "the screen goes white")
 	# A new round clears smoke and blindness.
 	host.on_round(true)
-	t.check(host.smokes.is_empty() and host.net.smokes.is_empty() and host.blind_left == 0.0, "new round: smoke and blindness gone")
+	t.check(host.smokes.is_empty() and host.net.throws.smokes.is_empty() and host.blind_left == 0.0, "new round: smoke and blindness gone")
 	h.close_all()

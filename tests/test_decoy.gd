@@ -36,10 +36,10 @@ func run(t) -> void:
 	var hp_before: int = ss.hp[bot_id]
 	# A teammate's decoy: ignored.
 	ss.teams[77] = Strike.ORANGE
-	host.net.detonate(Strike.DECOY, spot + Vector3(15, 0, 0), 77)
+	host.net.throws.detonate(Strike.DECOY, spot + Vector3(15, 0, 0), 77)
 	t.check(bot.lure_left == 0.0, "a bot ignores its own side's decoy")
 	# An enemy decoy off to the side: it turns to look.
-	host.net.detonate(Strike.DECOY, spot + Vector3(15, 0, 0), 1)
+	host.net.throws.detonate(Strike.DECOY, spot + Vector3(15, 0, 0), 1)
 	t.check(bot.lure_left > 0.0, "an enemy decoy nearby lures a bot")
 	var faced := false
 	for i in 30:
