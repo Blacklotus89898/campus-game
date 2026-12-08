@@ -13,6 +13,10 @@ const STUNT_BASE := Vector3(34, 0, 19) # on the main street, just past the yello
 const STUNT_RISE := 3.0
 const STUNT_LENGTH := 12.0
 
+# Roof ramps go on the buildings the map data marks (the old map and low campus buildings), not city towers.
+static func wanted(entry: Dictionary) -> bool:
+	return bool(entry.get("ramp", true))
+
 # Low end at `base` (ground height), rising along `up` (unit XZ) to `top_y` after `length`.
 static func wedge(ramp_name: String, base: Vector3, up: Vector2, length: float, width: float, top_y: float) -> StaticBody3D:
 	var side := Vector2(-up.y, up.x) * width / 2
@@ -157,6 +161,8 @@ static func build_all(data: Dictionary) -> Array[StaticBody3D]:
 		outlines.append(World.points(entry.pts))
 	var out: Array[StaticBody3D] = []
 	for entry in data.buildings:
+		if not wanted(entry):
+			continue
 		var p := plan(entry, outlines, data.bounds)
 		if p.is_empty():
 			push_warning("no room for a ramp to building %d" % int(entry.id))

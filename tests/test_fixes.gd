@@ -64,6 +64,8 @@ func run(t) -> void:
 	a.local_car.global_position = Vector3(10, 0.1, 29)
 	await h.wait_until(func(): return car.global_position.distance_to(Vector3(10, 0.1, 29)) < 1.0)
 	t.check(host.net.states.has(a_id), "driver state known")
+	for i in 3: # the car's collider follows its drawn position on the next physics step
+		await t.physics_frame
 	s.hp[a_id] = 34
 	host.player.global_position = Vector3(-10, 0.1, 29)
 	host.net.history.clear()

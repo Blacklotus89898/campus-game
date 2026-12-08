@@ -3,12 +3,14 @@ extends RefCounted
 func run(t) -> void:
 	var data := World.load_data()
 	var ramps := Ramps.build_all(data)
-	t.check(ramps.size() == data.buildings.size() + 1, "every building has a ramp plus the stunt ramp, got %d for %d buildings" % [ramps.size(), data.buildings.size()])
+	var marked: Array = data.buildings.filter(func(e): return Ramps.wanted(e))
+	t.check(marked.size() >= 32 and marked.size() < data.buildings.size(), "ramps on the campus buildings only (%d of %d)" % [marked.size(), data.buildings.size()])
+	t.check(ramps.size() == marked.size() + 1, "every marked building has a ramp plus the stunt ramp, got %d for %d buildings" % [ramps.size(), marked.size()])
 	var outlines: Array = []
 	var clipped := 0
 	for entry in data.buildings:
 		outlines.append(World.points(entry.pts))
-	for entry in data.buildings:
+	for entry in marked:
 		var p := Ramps.plan(entry, outlines, data.bounds)
 		t.check(not p.is_empty(), "building %d has a ramp" % int(entry.id))
 		if p.is_empty():

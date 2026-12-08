@@ -310,9 +310,14 @@ func update_minimap(big: bool) -> void:
 	minimap.area_center = area[0]
 	minimap.area_radius = area[1]
 	if big:
-		var reach: float = area[1] if area[1] > 0.0 else 260.0
-		minimap.big_center = area[0] if area[1] > 0.0 else Vector2(0, 0)
+		if _map_box.size == Vector2.ZERO:
+			var b: Array = World.load_data().bounds
+			_map_box = Rect2(b[0], b[2], b[1] - b[0], b[3] - b[2])
+		var reach: float = area[1] if area[1] > 0.0 else maxf(_map_box.size.x, _map_box.size.y) / 2.0
+		minimap.big_center = area[0] if area[1] > 0.0 else _map_box.get_center()
 		minimap.big_scale = reach * 1.1 / (minf(minimap.size.x, minimap.size.y) * 0.45 if minimap.size.x > 0.0 else 300.0)
+
+var _map_box := Rect2() # the whole map (x, z), for the big map
 
 # --- smoke and flash ---------------------------------------------------------------
 

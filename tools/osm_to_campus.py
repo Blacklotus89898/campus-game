@@ -31,8 +31,15 @@ def named_x(name):
 def side_x(name, z=-200):
     return min(named_x(name), key=lambda p: abs(p[1] - z))[0]
 
+# Every university building in the data, with a margin; the main street stays the south edge.
+def university(t):
+    return t.get("building") in ("university", "college") or "university" in str(t.get("operator", "")).lower()
+
+campus = [local(p) for e in els if "building" in e.get("tags", {}) and university(e["tags"]) for p in e["geometry"]]
+bounds = [round(min(p[0] for p in campus) - 15), round(max(p[0] for p in campus) + 15), round(min(p[1] for p in campus) - 15), 40]  # min x, max x, min z, max z
+# The first, smaller map (between the two side streets): every building there keeps its roof ramp.
 xs = sorted([side_x("Rue McTavish"), side_x("Rue University")])
-bounds = [round(xs[0] - 12), round(xs[1] + 12), -520, 40]  # min x, max x, min z, max z
+core = [round(xs[0] - 12), round(xs[1] + 12), -520, 40]
 
 def inside(p):
     return bounds[0] <= p[0] <= bounds[1] and bounds[2] <= p[1] <= bounds[3]
@@ -62,7 +69,10 @@ for e in els:
         if len(pts) < 3 or not inside(centre(pts)):
             continue
         h = number(t.get("height")) or (number(t.get("building:levels")) or 0) * 3.5 or 11.0
-        out["buildings"].append({"id": e["id"], "h": h, "kind": KINDS.get(e["id"], ""), "pts": pts})
+        c = centre(pts)
+        in_core = core[0] <= c[0] <= core[1] and core[2] <= c[1] <= core[3]
+        ramp = in_core or (university(t) and h <= 15.0)  # roof ramps: the old map, plus low campus buildings
+        out["buildings"].append({"id": e["id"], "h": h, "kind": KINDS.get(e["id"], ""), "ramp": ramp, "pts": pts})
     elif t.get("highway") in WIDTHS and t.get("tunnel") != "yes" and t.get("indoor") != "yes" and not t.get("layer", "0").startswith("-"):
         pts = [local(p) for p in e["geometry"]]
         run = []
@@ -75,7 +85,7 @@ for e in els:
             run = []
 
 json.dump(out, open(sys.argv[2], "w", newline="\n"), separators=(",", ":"))
-print("bounds", bounds, "gates", out["gates"], "buildings", len(out["buildings"]), "roads", len(out["roads"]))
+print("ramps", sum(1 for b in out["buildings"] if b["ramp"]), "bounds", bounds, "gates", out["gates"], "buildings", len(out["buildings"]), "roads", len(out["roads"]))
 for bld in out["buildings"]:
     if bld["kind"]:
         c = centre(bld["pts"])
