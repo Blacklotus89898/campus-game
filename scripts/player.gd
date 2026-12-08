@@ -82,6 +82,7 @@ func _ready() -> void:
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		tag.no_depth_test = true
 		tag.pixel_size = 0.006
+		tag.name = "Tag"
 		tag.position.y = HEIGHT + 0.5
 		add_child(tag)
 	net_pos = position
@@ -131,6 +132,23 @@ func head_line() -> float:
 	return height * HEAD_LINE
 
 # Crouch (or stand up: only if there is room above).
+var size := 1.0 # zombies come in sizes: collider and figure scale together
+
+func set_size(k: float) -> void:
+	if is_equal_approx(k, size):
+		return
+	size = k
+	height = HEIGHT * k
+	var shape := collider.shape as CapsuleShape3D
+	shape.radius = 0.4 * k
+	shape.height = height
+	collider.position.y = height / 2
+	if figure != null:
+		figure.scale = Vector3.ONE * k
+	var tag := get_node_or_null("Tag") as Label3D
+	if tag != null:
+		tag.position.y = height + 0.5
+
 func set_crouch(on: bool) -> void:
 	if on == crouching:
 		return

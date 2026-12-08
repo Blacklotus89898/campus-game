@@ -52,6 +52,17 @@ const WAVE_MAX := 10
 const ZOMBIE_HP := 60
 const ZOMBIE_HP_STEP := 15 # more per wave
 const ZOMBIE_HP_MAX := 180
+# Kinds: walkers; fast, frail runners from wave 2; slow, tough brutes from wave 4; a boss every 5th wave.
+const WALKER := 0
+const RUNNER := 1
+const BRUTE := 2
+const BOSS := 3
+const ZOMBIE_KINDS: Array[String] = ["Walker", "Runner", "Brute", "BOSS"]
+const ZOMBIE_HP_MULT: Array[float] = [1.0, 0.6, 2.5, 8.0]
+const ZOMBIE_PACE: Array[float] = [0.7, 0.95, 0.5, 0.55] # of a running player
+const ZOMBIE_BITE: Array[int] = [40, 25, 60, 90]
+const ZOMBIE_SIZE: Array[float] = [1.0, 0.9, 1.3, 1.9]
+const ZOMBIE_BOUNTY: Array[int] = [0, 50, 200, 1000] # extra money for the killer
 
 var warmup_time := WARMUP_TIME
 var live_time := LIVE_TIME
@@ -94,9 +105,28 @@ static func wave_size(wave: int) -> int:
 static func zombie_hp(wave: int) -> int:
 	return mini(ZOMBIE_HP + ZOMBIE_HP_STEP * (wave - 1), ZOMBIE_HP_MAX)
 
+# The kind of the i-th zombie (by id order) in a wave.
+static func zombie_kind(i: int, wave: int) -> int:
+	if wave % 5 == 0 and i == 0:
+		return BOSS
+	if wave >= 4 and i % 4 == 3:
+		return BRUTE
+	if wave >= 2 and i % 3 == 1:
+		return RUNNER
+	return WALKER
+
+# This zombie's kind (every peer works it out the same way from the teams), or -1 if not a zombie.
+func kind_of(id: int) -> int:
+	if not zombies or teams.get(id, -1) != ZOMBIES:
+		return -1
+	var ids: Array = teams.keys().filter(func(x): return teams[x] == ZOMBIES)
+	ids.sort()
+	return zombie_kind(ids.find(id), round_no)
+
 # Full health at the start of a round.
 func start_hp(id: int) -> int:
-	return zombie_hp(round_no) if zombies and teams.get(id, -1) == ZOMBIES else HP
+	var kind := kind_of(id)
+	return int(zombie_hp(round_no) * ZOMBIE_HP_MULT[kind]) if kind >= 0 else HP
 
 func attacker_team() -> int:
 	if zombies:

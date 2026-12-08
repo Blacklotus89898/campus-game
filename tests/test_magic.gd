@@ -55,4 +55,31 @@ func run(t) -> void:
 	await h.wait_until(func(): return host.net.scores.get(a_id, 0) == 1, int((Magic.DELAY[Magic.BLAST] + 1.0) * 60))
 	t.check(host.net.scores.get(a_id, 0) == 1, "a client's blast scores after its delay")
 	t.check(not host.net.host_spell(a_id, Magic.FIREBALL, Vector3(500, 0, 500), Vector3(0, 0, -1)), "a cast from far from the caster is refused")
+	# Runes: walk onto one and it is yours.
+	host.net.host_tick_runes(0.0)
+	t.check(host.net.runes.size() == host.pack_spots.size() and not host.net.runes.has(0), "every pack spot has a rune")
+	await h.wait_until(func(): return a.net.runes == host.net.runes, 100)
+	t.check(a.net.runes == host.net.runes, "clients see the runes (%s vs %s)" % [a.net.runes, host.net.runes])
+	host.net.runes[0] = Magic.HASTE
+	host.player.global_position = host.pack_spots[0]
+	host.net.host_tick_runes(0.0)
+	t.check(host.net.hasted(1) and host.net.runes[0] == 0, "taking a haste rune")
+	var w0 := Magic.wait_of(Magic.BLAST, true)
+	t.check(w0 < Magic.WAIT[Magic.BLAST] * 0.5, "haste cuts the wait")
+	host.player.global_position = spot
+	await t.frames(3)
+	host.net.spell_ready.clear()
+	var t0 := NetSession.now()
+	t.check(host.net.host_spell(1, Magic.BLAST, eye, Vector3(0, -0.2, -1), t0), "cast while hasted")
+	t.check(host.net.host_spell(1, Magic.BLAST, eye, Vector3(0, -0.2, -1), t0 + w0 + 0.01), "and again after the short wait")
+	host.net.spells.clear()
+	# Shield: soaks one burst.
+	host.net.buffs[a_id] = [Magic.SHIELD, 0.0]
+	t.check(host.net.take_shield(a_id) and not host.net.take_shield(a_id), "a shield is used once")
+	# Power: the next spell is bigger.
+	host.net.buffs[1] = [Magic.POWER, 0.0]
+	host.net.spell_ready.clear()
+	host.net.host_spell(1, Magic.FIREBALL, eye, Vector3(0, -0.2, -1), t0 + 50.0)
+	t.check(host.net.spells.size() == 1 and host.net.spells[0][4] > 1.0 and not host.net.buffs.has(1), "power makes one spell bigger")
+	t.check(Magic.caught(Magic.FIREBALL, Vector3.ZERO, {5: Vector3(5, 0, 0)}, Magic.POWER_SIZE) == [5] and Magic.caught(Magic.FIREBALL, Vector3.ZERO, {5: Vector3(5, 0, 0)}).is_empty(), "a bigger burst reaches further")
 	h.close_all()

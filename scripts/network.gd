@@ -320,6 +320,8 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 	if not strike_mode:
 		_rpc_party.rpc_id(id, party.to_array())
 		_rpc_weapons.rpc_id(id, free_weapons)
+		if not runes.is_empty():
+			_rpc_runes.rpc_id(id, runes, buffs)
 		if back.has("score"):
 			broadcast_round(false) # everyone sees the restored score
 	for w in walls:
@@ -504,6 +506,7 @@ func _tick_round(delta: float) -> void:
 		broadcast_round(false)
 	elif round.phase == Round.RUNNING and party.mode == Party.MAGIC:
 		host_tick_spells()
+		host_tick_runes(delta)
 	elif round.phase == Round.RUNNING and party.mode != Party.PAINT:
 		host_party_tick(delta)
 	else:
@@ -567,6 +570,8 @@ func host_new_round() -> void:
 	scores = {}
 	spells.clear()
 	spell_ready.clear()
+	buffs.clear()
+	runes.clear() # all back at the next tick
 	hoppers.clear()
 	gate = Paint.ScoreGate.new()
 	nudge_gate = Paint.ScoreGate.new()
@@ -930,10 +935,15 @@ func host_burn(delta: float, at := now()) -> void:
 	if hurt:
 		broadcast_strike(false)
 
+# Extra money for downing a big zombie.
+func _bounty(victim: int) -> int:
+	var kind := strike.kind_of(victim)
+	return Strike.ZOMBIE_BOUNTY[kind] if kind >= 0 else 0
+
 # Host: book a Strike elimination done by `killer`.
 func _host_kill(killer: int, victim: int, head := false) -> void:
 	scores[killer] = scores.get(killer, 0) + 1
-	strike.add_money(killer, Strike.KILL_BONUS)
+	strike.add_money(killer, Strike.KILL_BONUS + _bounty(victim))
 	for id in ready_peers:
 		_rpc_kill.rpc_id(id, killer, victim, head)
 	apply_kill(killer, victim, head)
@@ -1077,7 +1087,8 @@ func host_melee(sender: int, dir: Vector3, at := now()) -> bool:
 			best = planar.length()
 			victim = id
 	if victim != 0:
-		if strike.damage(sender, victim, MELEE_DAMAGE):
+		var kind := strike.kind_of(sender)
+		if strike.damage(sender, victim, Strike.ZOMBIE_BITE[kind] if kind >= 0 else MELEE_DAMAGE):
 			_host_kill(sender, victim)
 		broadcast_strike(false)
 	for id in ready_peers:
@@ -1302,7 +1313,7 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 				scored_victims[victim] = true
 			if eliminated:
 				scores[sender] = scores.get(sender, 0) + 1
-				strike.add_money(sender, Strike.KILL_BONUS)
+				strike.add_money(sender, Strike.KILL_BONUS + _bounty(victim))
 				for id in ready_peers:
 					_rpc_kill.rpc_id(id, sender, victim, heads > 0)
 				apply_kill(sender, victim, heads > 0)
@@ -1311,6 +1322,8 @@ func host_fire(sender: int, from: Vector3, dir: Vector3, at := now(), aiming := 
 			if party.try_tag(sender, victim):
 				scored_victims[victim] = true
 				broadcast_party()
+		elif party.mode == Party.MAGIC and take_shield(victim):
+			pass # the shield took it
 		elif gate.try_score(victim, at):
 			scored_victims[victim] = true
 			if party.mode == Party.PAINT or party.mode == Party.GUNS or party.mode == Party.MAGIC:
@@ -1411,11 +1424,16 @@ func host_spell(sender: int, kind: int, eye: Vector3, dir: Vector3, at := now())
 	var key := "%d:%d" % [sender, kind]
 	if at < spell_ready.get(key, -INF):
 		return false
-	spell_ready[key] = at + Magic.WAIT[kind]
+	spell_ready[key] = at + Magic.wait_of(kind, hasted(sender, at))
+	var size := 1.0
+	if buffs.get(sender, [0, 0.0])[0] == Magic.POWER:
+		size = Magic.POWER_SIZE
+		buffs.erase(sender)
+		_send_runes()
 	var query := PhysicsRayQueryParameters3D.create(eye, eye + dir.normalized() * Magic.REACH[kind])
 	query.exclude = [caster.get_rid()]
 	var land := Magic.landing(kind, eye, dir, game.get_world_3d().direct_space_state.intersect_ray(query))
-	spells.append([kind, land[0], sender, at + land[1]])
+	spells.append([kind, land[0], sender, at + land[1], size])
 	for id in ready_peers:
 		_rpc_spell.rpc_id(id, kind, sender, eye, land[0], land[1])
 	apply_spell(kind, sender, eye, land[0], land[1])
@@ -1428,6 +1446,73 @@ func _rpc_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float
 func apply_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float) -> void:
 	game.show_spell(kind, caster, from, to, delay)
 
+# --- runes (magic power-ups on the pack spots) ---------------------------------
+
+var runes: Array = [] # per pack spot: a Magic rune kind, or 0 while it comes back; every peer
+var rune_timer: Array = [] # host
+var buffs: Dictionary = {} # id -> [rune kind, until (haste)]; every peer (for the HUD)
+var rune_rng := RandomNumberGenerator.new()
+
+func hasted(id: int, at := now()) -> bool:
+	var b: Array = buffs.get(id, [0, 0.0])
+	return b[0] == Magic.HASTE and at < b[1]
+
+# Host: a shield soaks one hit (used up).
+func take_shield(id: int) -> bool:
+	if buffs.get(id, [0, 0.0])[0] != Magic.SHIELD:
+		return false
+	buffs.erase(id)
+	_send_runes()
+	return true
+
+func host_tick_runes(delta: float, at := now()) -> void:
+	if runes.size() != game.pack_spots.size():
+		runes = []
+		rune_timer = []
+		for i in game.pack_spots.size():
+			runes.append(rune_rng.randi_range(Magic.HASTE, Magic.SHIELD))
+			rune_timer.append(0.0)
+		_send_runes()
+	var changed := false
+	for id in buffs.keys():
+		if buffs[id][0] == Magic.HASTE and at >= buffs[id][1]:
+			buffs.erase(id)
+			changed = true
+	for i in runes.size():
+		if runes[i] == 0:
+			rune_timer[i] -= delta
+			if rune_timer[i] <= 0.0:
+				runes[i] = rune_rng.randi_range(Magic.HASTE, Magic.SHIELD)
+				changed = true
+			continue
+		for id in names:
+			if not _on_foot(id):
+				continue
+			var where := _pos_of(id)
+			if not where.is_finite() or Vector2(where.x, where.z).distance_to(Vector2(game.pack_spots[i].x, game.pack_spots[i].z)) > Magic.RUNE_REACH:
+				continue
+			buffs[id] = [runes[i], at + Magic.HASTE_TIME]
+			runes[i] = 0
+			rune_timer[i] = Magic.RUNE_BACK
+			changed = true
+			break
+	if changed:
+		_send_runes()
+
+func _send_runes() -> void:
+	for id in ready_peers:
+		_rpc_runes.rpc_id(id, runes, buffs)
+	apply_runes(runes, buffs)
+
+@rpc("authority", "reliable")
+func _rpc_runes(kinds: Array, all_buffs: Dictionary) -> void:
+	apply_runes(kinds, all_buffs)
+
+func apply_runes(kinds: Array, all_buffs: Dictionary) -> void:
+	runes = kinds.duplicate()
+	buffs = all_buffs.duplicate(true)
+	game.show_runes(runes)
+
 # Host: spells whose time has come go off.
 func host_tick_spells(at := now()) -> void:
 	for spell in spells.duplicate():
@@ -1437,6 +1522,7 @@ func host_tick_spells(at := now()) -> void:
 		var kind: int = spell[0]
 		var center: Vector3 = spell[1]
 		var caster: int = spell[2]
+		var size: float = spell[4] if spell.size() > 4 else 1.0
 		var positions := {}
 		for id in names:
 			if id != caster and _on_foot(id):
@@ -1444,21 +1530,23 @@ func host_tick_spells(at := now()) -> void:
 				if p.is_finite():
 					positions[id] = p
 		var hits: Array = []
-		for victim in Magic.caught(kind, center, positions):
+		for victim in Magic.caught(kind, center, positions, size):
+			if take_shield(victim):
+				continue
 			if gate.try_score(victim, at):
 				scores[caster] = scores.get(caster, 0) + 1
-			hits.append([victim, Magic.push(kind, center, positions[victim])])
+			hits.append([victim, Magic.push(kind, center, positions[victim], Magic.POWER_KNOCK if size > 1.0 else 1.0)])
 		for id in ready_peers:
-			_rpc_burst.rpc_id(id, kind, caster, center, hits, scores.get(caster, 0))
-		apply_burst(kind, caster, center, hits, scores.get(caster, 0))
+			_rpc_burst.rpc_id(id, kind, caster, center, hits, scores.get(caster, 0), size)
+		apply_burst(kind, caster, center, hits, scores.get(caster, 0), size)
 
 @rpc("authority", "reliable")
-func _rpc_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int) -> void:
-	apply_burst(kind, caster, center, hits, score)
+func _rpc_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int, size := 1.0) -> void:
+	apply_burst(kind, caster, center, hits, score, size)
 
-func apply_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int) -> void:
+func apply_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int, size := 1.0) -> void:
 	scores[caster] = score
-	game.show_burst(kind, center)
+	game.show_burst(kind, center, size)
 	for hit in hits:
 		var victim: int = hit[0]
 		var target := game.player_of(victim)

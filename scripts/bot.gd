@@ -13,7 +13,6 @@ const HIDE_TIME := 1.8 # look away from its own flash
 const THINK_EVERY := 0.2
 const WAYPOINT_REACH := 1.6
 const STAIR_REACH := 0.45 # scripted stair points are tight: a switchback has no room to cut corners
-const ZOMBIE_PACE := 0.7 # of a running player: you can outrun them, not while aiming
 const DUEL_RANGE := 20.0 # magic: walks closer than this before standing to fight
 const SPELL_MIN := 8.0 # magic: no fireball or blast at anyone closer (it would catch the bot too)
 const PERCH_SHARE := 2 # about one defender in this many holds a window upstairs
@@ -205,6 +204,10 @@ func _magic(delta: float) -> void:
 	var enemy := net.game.player_of(target) if target != 0 else null
 	if enemy == null or not net.names.has(target):
 		target = 0
+		var rune := _near_rune(25.0)
+		if rune.is_finite():
+			_move(Vector2(rune.x, rune.z), rune.y, delta)
+			return
 		var near := _nearest_other()
 		var other := net.game.player_of(near) if near != 0 else null
 		if other == null:
@@ -241,6 +244,21 @@ func _magic(delta: float) -> void:
 	var error := (AIM_ERROR + (0.03 if enemy.velocity.length() > 2.0 else 0.0)) * (1.0 + to.length() / AIM_FALLOFF)
 	if net.host_fire(id, eye, Weapon.bend(to.normalized(), error, rng), now):
 		fire_left = Weapon.STAFF_DEF.cooldown + rng.randf_range(0.1, 0.35)
+
+# The closest rune on offer within `reach` (Vector3.INF if none), unless this bot already holds one.
+func _near_rune(reach: float) -> Vector3:
+	if net.buffs.has(id):
+		return Vector3.INF
+	var best := Vector3.INF
+	var best_d := reach
+	for i in net.runes.size():
+		if net.runes[i] == 0 or i >= net.game.pack_spots.size():
+			continue
+		var d := net.game.pack_spots[i].distance_to(body.global_position)
+		if d < best_d:
+			best_d = d
+			best = net.game.pack_spots[i]
+	return best
 
 func _find_anyone() -> int:
 	var eye := _eye()
@@ -294,7 +312,8 @@ func _zombie(delta: float) -> void:
 		net.host_melee(id, Vector3(to.x, 0.0, to.z), NetSession.now())
 		body.step(Vector2.ZERO, false, delta)
 		return
-	_move(Vector2(prey.global_position.x, prey.global_position.z), prey.global_position.y, delta, ZOMBIE_PACE)
+	var kind := maxi(net.strike.kind_of(id), 0)
+	_move(Vector2(prey.global_position.x, prey.global_position.z), prey.global_position.y, delta, Strike.ZOMBIE_PACE[kind])
 
 func _nearest_survivor() -> int:
 	var best := 0

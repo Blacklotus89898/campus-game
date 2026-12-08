@@ -294,6 +294,9 @@ func minimap_blips() -> Array:
 	for i in pack_nodes.size():
 		if pack_nodes[i].visible:
 			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Color(0.2, 0.9, 0.3)})
+	for i in rune_nodes.size():
+		if rune_nodes[i].visible:
+			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Magic.RUNE_COLORS[net.runes[i]] if i < net.runes.size() and net.runes[i] != 0 else Color.WHITE})
 	for cloud in smokes:
 		out.append({pos = Vector2(cloud[0].x, cloud[0].z), kind = "ring", size = Throwable.SMOKE_RADIUS, color = Color(0.8, 0.8, 0.8)})
 	if not strike and net.party.mode == Party.HILL and not hill_spots().is_empty():
@@ -369,7 +372,7 @@ func try_spell(kind: int) -> bool:
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	var point: Vector3 = hit.position if not hit.is_empty() else from - camera.global_transform.basis.z * 150.0
 	var eye := player.global_position + Vector3.UP * 1.4
-	spell_ready[kind] = NetSession.now() + Magic.WAIT[kind]
+	spell_ready[kind] = NetSession.now() + Magic.wait_of(kind, net.hasted(multiplayer.get_unique_id()))
 	net.request_spell(kind, eye, point - eye)
 	return true
 
@@ -402,12 +405,12 @@ func show_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float
 		tween.tween_property(ring, "scale", Vector3.ONE, maxf(delay, 0.02))
 		tween.tween_callback(ring.queue_free)
 	if caster == multiplayer.get_unique_id():
-		spell_ready[kind] = maxf(spell_ready.get(kind, 0.0), NetSession.now() + Magic.WAIT[kind] - 0.1)
+		spell_ready[kind] = maxf(spell_ready.get(kind, 0.0), NetSession.now() + Magic.wait_of(kind, net.hasted(caster)) - 0.1)
 
-func show_burst(kind: int, center: Vector3) -> void:
-	shake_near(center, 25.0, 0.45)
+func show_burst(kind: int, center: Vector3, size := 1.0) -> void:
+	shake_near(center, 25.0, 0.45 * size)
 	sfx.play("boom", Sfx.volume_for(player.global_position.distance_to(center)) - (6.0 if kind == Magic.FIREBALL else 0.0))
-	var radius: float = Magic.RADIUS[kind]
+	var radius: float = Magic.RADIUS[kind] * size
 	for i in 14:
 		var blob := _glow_ball(0.25 if kind == Magic.FIREBALL else 0.4, Magic.COLORS[kind])
 		add_child(blob)
@@ -424,6 +427,11 @@ func magic_status_text() -> String:
 		var left: float = spell_ready.get(kind, 0.0) - NetSession.now()
 		parts.append("%s %s %s" % ["G" if kind == Magic.FIREBALL else "F", Magic.NAMES[kind], "ready" if left <= 0.0 else "%.1f s" % left])
 	parts.append("Q stone wall   C dash (+Space: up)")
+	var b: Array = net.buffs.get(multiplayer.get_unique_id(), [0, 0.0])
+	if b[0] == Magic.HASTE:
+		parts.append("HASTE %d s" % ceili(b[1] - NetSession.now()))
+	elif b[0] != 0:
+		parts.append("%s ready" % Magic.RUNE_NAMES[b[0]].to_upper())
 	return "   ".join(parts)
 
 # A throwable flies along the host's points, then goes off.
@@ -539,6 +547,9 @@ func on_flash(at: Vector3) -> void:
 
 func _tick_effects(delta: float) -> void:
 	_tick_figures()
+	for r in rune_nodes:
+		if r.visible:
+			r.rotate_y(delta * 2.0)
 	_tick_progress()
 	var t := NetSession.now()
 	for cloud in smokes:
@@ -756,6 +767,30 @@ func _make_cover(outlines: Array) -> void:
 		block.rotation.y = c.yaw
 		add_child(block)
 
+var rune_nodes: Array[MeshInstance3D] = []
+
+# Magic: runes float where the packs are, coloured by kind; 0 = taken.
+func show_runes(kinds: Array) -> void:
+	while rune_nodes.size() < pack_spots.size():
+		var rune := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(0.55, 0.55, 0.55)
+		var m := StandardMaterial3D.new()
+		m.emission_enabled = true
+		mesh.material = m
+		rune.mesh = mesh
+		rune.rotation = Vector3(PI / 4.0, 0.0, PI / 4.0)
+		add_child(rune)
+		rune.position = pack_spots[rune_nodes.size()] + Vector3.UP * 0.6
+		rune_nodes.append(rune)
+	for i in rune_nodes.size():
+		var k: int = kinds[i] if i < kinds.size() else 0
+		rune_nodes[i].visible = k != 0 and magic_on()
+		if k != 0:
+			var m := (rune_nodes[i].mesh as BoxMesh).material as StandardMaterial3D
+			m.albedo_color = Magic.RUNE_COLORS[k]
+			m.emission = Magic.RUNE_COLORS[k]
+
 func show_packs(flags: Array) -> void:
 	for i in pack_nodes.size():
 		pack_nodes[i].visible = i < flags.size() and flags[i]
@@ -892,6 +927,10 @@ func on_strike(fresh: bool) -> void:
 		if p == null:
 			continue
 		p.own_color = s.team_color(s.teams[id])
+		var kind := s.kind_of(id)
+		p.set_size(Strike.ZOMBIE_SIZE[kind] if kind >= 0 else 1.0)
+		if kind == Strike.BRUTE or kind == Strike.BOSS:
+			p.own_color = p.own_color.darkened(0.35) if kind == Strike.BRUTE else Color(0.55, 0.1, 0.12)
 		if p.slow_left <= 0.0 and p.stun_left <= 0.0:
 			p.body_material.albedo_color = p.own_color
 		var alive := s.is_alive(id)
@@ -1142,7 +1181,7 @@ func strike_status_text() -> String:
 func zombie_status_text() -> String:
 	var s := net.strike
 	var me := multiplayer.get_unique_id()
-	var line := "SURVIVOR   HP %d   Wave %d: %d zombie(s) left" % [s.hp.get(me, 0), s.round_no, s.alive(Strike.ZOMBIES)]
+	var line := "SURVIVOR   HP %d   Wave %d%s: %d zombie(s) left" % [s.hp.get(me, 0), s.round_no, "  BOSS WAVE" if s.round_no % 5 == 0 else "", s.alive(Strike.ZOMBIES)]
 	if not s.is_alive(me) and s.phase != Strike.WARMUP:
 		line += "   (down until the next wave)"
 	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
