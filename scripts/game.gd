@@ -18,6 +18,7 @@ var roster := Label.new()
 var toast := Label.new()
 var toast_left := 0.0
 var net := NetSession.new()
+var spellbook := GameMagic.new(self)
 var progress := GameProgress.new(self)
 var hud := HudText.new(self)
 var local_color := 0 # palette index
@@ -296,8 +297,8 @@ func minimap_blips() -> Array:
 	for i in pack_nodes.size():
 		if pack_nodes[i].visible:
 			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Color(0.2, 0.9, 0.3)})
-	for i in rune_nodes.size():
-		if rune_nodes[i].visible:
+	for i in spellbook.rune_nodes.size():
+		if spellbook.rune_nodes[i].visible:
 			out.append({pos = Vector2(pack_spots[i].x, pack_spots[i].z), kind = "square", size = 3.0, color = Magic.RUNE_COLORS[net.magic.runes[i]] if i < net.magic.runes.size() and net.magic.runes[i] != 0 else Color.WHITE})
 	for cloud in smokes:
 		out.append({pos = Vector2(cloud[0].x, cloud[0].z), kind = "ring", size = Throwable.SMOKE_RADIUS, color = Color(0.8, 0.8, 0.8)})
@@ -348,8 +349,8 @@ var _map_box := Rect2() # the whole map (x, z), for the big map
 # --- smoke and flash ---------------------------------------------------------------
 
 func try_throw() -> void:
-	if magic_on():
-		try_spell(Magic.FIREBALL)
+	if spellbook.magic_on():
+		spellbook.try_spell(Magic.FIREBALL)
 		return
 	if local_car != null or not player.active or not net.strike_mode:
 		return
@@ -358,70 +359,6 @@ func try_throw() -> void:
 	net.throws.request_throw(player.global_position + Vector3.UP * 1.5, aim.normalized())
 
 # --- magic -------------------------------------------------------------------
-
-var spell_ready: Dictionary = {} # kind -> when this player may cast it again (the host checks too)
-
-func magic_on() -> bool:
-	return not net.strike_mode and net.party.mode == Party.MAGIC
-
-# Cast at whatever is under the crosshair.
-func try_spell(kind: int) -> bool:
-	if local_car != null or not player.active or not player.can_shoot() or NetSession.now() < spell_ready.get(kind, -INF):
-		return false
-	var from := camera.global_position
-	var query := PhysicsRayQueryParameters3D.create(from, from - camera.global_transform.basis.z * 150.0)
-	query.exclude = [player.get_rid()]
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	var point: Vector3 = hit.position if not hit.is_empty() else from - camera.global_transform.basis.z * 150.0
-	var eye := player.global_position + Vector3.UP * 1.4
-	spell_ready[kind] = NetSession.now() + Magic.wait_of(kind, net.magic.hasted(multiplayer.get_unique_id()))
-	net.magic.request_spell(kind, eye, point - eye)
-	return true
-
-func show_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float) -> void:
-	var far := player.global_position.distance_to(from)
-	sfx.play("throw", Sfx.volume_for(far))
-	if kind == Magic.FIREBALL:
-		var ball := _glow_ball(0.35, Magic.COLORS[kind])
-		add_child(ball)
-		ball.global_position = from
-		var tween := ball.create_tween()
-		tween.tween_property(ball, "global_position", to, maxf(delay, 0.02))
-		tween.tween_callback(ball.queue_free)
-	elif kind == Magic.BLAST:
-		var ring := MeshInstance3D.new()
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = Magic.RADIUS[kind]
-		mesh.bottom_radius = Magic.RADIUS[kind]
-		mesh.height = 0.06
-		var material := StandardMaterial3D.new()
-		material.albedo_color = Color(Magic.COLORS[kind], 0.35)
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mesh.material = material
-		ring.mesh = mesh
-		add_child(ring)
-		ring.global_position = to + Vector3.UP * 0.08
-		ring.scale = Vector3(0.2, 1, 0.2)
-		var tween := ring.create_tween()
-		tween.tween_property(ring, "scale", Vector3.ONE, maxf(delay, 0.02))
-		tween.tween_callback(ring.queue_free)
-	if caster == multiplayer.get_unique_id():
-		spell_ready[kind] = maxf(spell_ready.get(kind, 0.0), NetSession.now() + Magic.wait_of(kind, net.magic.hasted(caster)) - 0.1)
-
-func show_burst(kind: int, center: Vector3, size := 1.0) -> void:
-	shake_near(center, 25.0, 0.45 * size)
-	sfx.play("boom", Sfx.volume_for(player.global_position.distance_to(center)) - (6.0 if kind == Magic.FIREBALL else 0.0))
-	var radius: float = Magic.RADIUS[kind] * size
-	for i in 14:
-		var blob := _glow_ball(0.25 if kind == Magic.FIREBALL else 0.4, Magic.COLORS[kind])
-		add_child(blob)
-		blob.global_position = center + Vector3.UP * 0.3
-		var out := Vector3(randf_range(-1, 1), randf_range(0.1, 1.0), randf_range(-1, 1)).normalized() * radius * randf_range(0.6, 1.0)
-		var tween := blob.create_tween()
-		tween.tween_property(blob, "global_position", center + out, 0.35)
-		tween.parallel().tween_property(blob, "scale", Vector3.ONE * 0.2, 0.35)
-		tween.tween_callback(blob.queue_free)
 
 # A throwable flies along the host's points, then goes off.
 func show_throw(_sender: int, kind: int, points: Array) -> void:
@@ -536,7 +473,7 @@ func on_flash(at: Vector3) -> void:
 
 func _tick_effects(delta: float) -> void:
 	_tick_figures()
-	for r in rune_nodes:
+	for r in spellbook.rune_nodes:
 		if r.visible:
 			r.rotate_y(delta * 2.0)
 	progress.tick()
@@ -744,30 +681,6 @@ func _make_cover(outlines: Array) -> void:
 		var block := World.make_block("Cover" + str(c.kind).capitalize(), Vector3(c.pos.x, ground + size.y / 2.0, c.pos.y), size, def.color)
 		block.rotation.y = c.yaw
 		add_child(block)
-
-var rune_nodes: Array[MeshInstance3D] = []
-
-# Magic: runes float where the packs are, coloured by kind; 0 = taken.
-func show_runes(kinds: Array) -> void:
-	while rune_nodes.size() < pack_spots.size():
-		var rune := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(0.55, 0.55, 0.55)
-		var m := StandardMaterial3D.new()
-		m.emission_enabled = true
-		mesh.material = m
-		rune.mesh = mesh
-		rune.rotation = Vector3(PI / 4.0, 0.0, PI / 4.0)
-		add_child(rune)
-		rune.position = pack_spots[rune_nodes.size()] + Vector3.UP * 0.6
-		rune_nodes.append(rune)
-	for i in rune_nodes.size():
-		var k: int = kinds[i] if i < kinds.size() else 0
-		rune_nodes[i].visible = k != 0 and magic_on()
-		if k != 0:
-			var m := (rune_nodes[i].mesh as BoxMesh).material as StandardMaterial3D
-			m.albedo_color = Magic.RUNE_COLORS[k]
-			m.emission = Magic.RUNE_COLORS[k]
 
 func show_packs(flags: Array) -> void:
 	for i in pack_nodes.size():
@@ -1157,12 +1070,12 @@ func show_shot(shooter: int, to: Vector3, color: Color) -> void:
 	tracer.look_at(to, Vector3.UP if absf((to - from).normalized().y) < 0.99 else Vector3.RIGHT)
 	get_tree().create_timer(0.08).timeout.connect(tracer.queue_free)
 	# Muzzle flash: a short bright ball in front of the shooter.
-	var muzzle := _glow_ball(0.18, Color(1.0, 0.85, 0.3))
+	var muzzle := glow_ball(0.18, Color(1.0, 0.85, 0.3))
 	add_child(muzzle)
 	muzzle.global_position = from + (to - from).normalized() * 0.6
 	get_tree().create_timer(0.05).timeout.connect(muzzle.queue_free)
 
-func _glow_ball(radius: float, color: Color) -> MeshInstance3D:
+func glow_ball(radius: float, color: Color) -> MeshInstance3D:
 	var ball := MeshInstance3D.new()
 	var mesh := SphereMesh.new()
 	mesh.radius = radius
@@ -1179,7 +1092,7 @@ func _glow_ball(radius: float, color: Color) -> MeshInstance3D:
 # A paint burst where a player was hit: a few blobs fly out and fade.
 func add_puff(at: Vector3, color: Color) -> void:
 	for i in 6:
-		var blob := _glow_ball(0.09, color)
+		var blob := glow_ball(0.09, color)
 		add_child(blob)
 		blob.global_position = at
 		var out := Vector3(randf_range(-1, 1), randf_range(0.2, 1.2), randf_range(-1, 1)).normalized() * randf_range(0.5, 1.1)
@@ -1420,8 +1333,8 @@ func _physics_process(delta: float) -> void:
 	_refresh_chat()
 	_radio_block = maxf(_radio_block - delta, 0.0)
 	var keys := not Chat.typing # typing a message: keys type, they do not act
-	if keys and magic_on() and Input.is_action_just_pressed("use"):
-		try_spell(Magic.BLAST)
+	if keys and spellbook.magic_on() and Input.is_action_just_pressed("use"):
+		spellbook.try_spell(Magic.BLAST)
 	var want_use := keys and Input.is_action_pressed("use")
 	if want_use != _using:
 		_using = want_use

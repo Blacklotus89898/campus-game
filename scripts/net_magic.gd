@@ -50,7 +50,7 @@ func _rpc_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float
 	apply_spell(kind, caster, from, to, delay)
 
 func apply_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float) -> void:
-	net.game.show_spell(kind, caster, from, to, delay)
+	net.game.spellbook.show_spell(kind, caster, from, to, delay)
 
 # --- runes (magic power-ups on the pack spots) ---------------------------------
 
@@ -128,7 +128,7 @@ func _rpc_runes(kinds: Array, all_buffs: Dictionary) -> void:
 func apply_runes(kinds: Array, all_buffs: Dictionary) -> void:
 	runes = kinds.duplicate()
 	buffs = all_buffs.duplicate(true)
-	net.game.show_runes(runes)
+	net.game.spellbook.show_runes(runes)
 
 # Host: spells whose time has come go off.
 func host_tick_spells(at := NetSession.now()) -> void:
@@ -163,7 +163,7 @@ func _rpc_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int
 
 func apply_burst(kind: int, caster: int, center: Vector3, hits: Array, score: int, size := 1.0) -> void:
 	net.scores[caster] = score
-	net.game.show_burst(kind, center, size)
+	net.game.spellbook.show_burst(kind, center, size)
 	for hit in hits:
 		var victim: int = hit[0]
 		var target := net.game.player_of(victim)

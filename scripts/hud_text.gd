@@ -10,7 +10,7 @@ func _init(owner: Game) -> void:
 func magic_status_text() -> String:
 	var parts: Array[String] = ["MAGIC: click lightning"]
 	for kind in [Magic.FIREBALL, Magic.BLAST]:
-		var left: float = game.spell_ready.get(kind, 0.0) - NetSession.now()
+		var left: float = game.spellbook.spell_ready.get(kind, 0.0) - NetSession.now()
 		parts.append("%s %s %s" % ["G" if kind == Magic.FIREBALL else "F", Magic.NAMES[kind], "ready" if left <= 0.0 else "%.1f s" % left])
 	parts.append("Q stone wall   C dash (+Space: up)")
 	var b: Array = game.net.magic.buffs.get(game.multiplayer.get_unique_id(), [0, 0.0])
