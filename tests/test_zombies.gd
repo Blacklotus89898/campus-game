@@ -80,7 +80,7 @@ func run(t) -> void:
 			bitten = true
 			break
 	t.check(bitten, "a zombie runs up and bites (%d hp)" % st.hp[1])
-	t.check(Strike.HP - st.hp[1] == NetSession.MELEE_DAMAGE, "one bite: knife damage")
+	t.check(Strike.HP - st.hp[1] == NetMelee.MELEE_DAMAGE, "one bite: knife damage")
 
 	# Upstairs at a museum window: it takes the stairs.
 	var museum: Dictionary = {}

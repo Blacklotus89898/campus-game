@@ -33,27 +33,27 @@ func run(t) -> void:
 	b.local_team = Strike.BLUE
 	await h.wait_until(func(): return a.remotes.size() == 2 and b.remotes.size() == 2 and host.remotes.size() == 2)
 	await t.frames(10)
-	a.net.request_chat("hello all")
+	a.net.chat.request_chat("hello all")
 	t.check(await h.wait_until(func(): return _has(host, "A: hello all") and _has(b, "A: hello all") and _has(a, "A: hello all")), "a message reaches everyone, with the sender's name")
-	b.net.request_chat("rush B", true)
+	b.net.chat.request_chat("rush B", true)
 	t.check(await h.wait_until(func(): return _has(host, "[TEAM] B: rush B") and _has(b, "[TEAM] B: rush B")), "team chat reaches the team")
 	await t.frames(20)
 	t.check(not _has(a, "rush B"), "the other team does not see team chat")
-	a.net.request_chat("orange only", true)
+	a.net.chat.request_chat("orange only", true)
 	t.check(await h.wait_until(func(): return _has(a, "[TEAM] A: orange only")), "a lone player sees their own team message")
 	await t.frames(20)
 	t.check(not _has(host, "orange only") and not _has(b, "orange only"), "and nobody else does")
 	for i in 8:
-		a.net.request_chat("spam %d" % i)
+		a.net.chat.request_chat("spam %d" % i)
 	await t.frames(30)
 	var spam := 0
 	for entry in host.chat_lines:
 		if str(entry[1]).contains("spam"):
 			spam += 1
 	t.check(spam > 0 and spam < 8, "flooding is limited (%d of 8 got through)" % spam)
-	t.check(not host.net.host_chat(424242, "hi"), "strangers cannot chat")
-	t.check(not host.net.host_chat(1, "  \n "), "empty messages are dropped")
-	host.net.request_chat("x".repeat(400))
+	t.check(not host.net.chat.host_chat(424242, "hi"), "strangers cannot chat")
+	t.check(not host.net.chat.host_chat(1, "  \n "), "empty messages are dropped")
+	host.net.chat.request_chat("x".repeat(400))
 	t.check(await h.wait_until(func(): return _has(b, "Host: " + "x".repeat(Chat.MAX_LENGTH))), "long messages arrive cut")
 	t.check(host.chat_lines.size() <= Chat.MAX_LINES, "chat keeps the last lines only")
 

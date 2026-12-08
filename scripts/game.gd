@@ -877,7 +877,7 @@ func place_wall() -> void:
 	var f := -camera.global_transform.basis.z
 	f.y = 0.0
 	f = f.normalized()
-	net.request_wall(player.global_position + f * 3.0 + Vector3.UP * Paint.WALL_SIZE.y / 2.0, atan2(f.x, f.z))
+	net.walling.request_wall(player.global_position + f * 3.0 + Vector3.UP * Paint.WALL_SIZE.y / 2.0, atan2(f.x, f.z))
 
 func teleport_local(spot: Vector3) -> void:
 	if local_car != null:
@@ -1012,7 +1012,7 @@ func try_mark() -> void:
 	query.exclude = [player.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
-		net.request_mark(hit.position)
+		net.melee.request_mark(hit.position)
 
 func _tick_pings(delta: float) -> void:
 	for ping in pings.duplicate():
@@ -1472,7 +1472,7 @@ func close_chat() -> void:
 
 func send_chat(text: String) -> void:
 	if Chat.clean(text) != "":
-		net.request_chat(text, chat_team)
+		net.chat.request_chat(text, chat_team)
 	close_chat()
 
 func add_chat(line: String) -> void:
@@ -1490,7 +1490,7 @@ func _refresh_chat() -> void:
 
 func send_radio(index: int) -> void:
 	if index >= 0 and index < Chat.RADIO.size():
-		net.request_chat(Chat.RADIO[index], true)
+		net.chat.request_chat(Chat.RADIO[index], true)
 	radio_open = false
 	radio_label.visible = false
 	_radio_block = 0.25
@@ -1627,7 +1627,7 @@ func _physics_process(delta: float) -> void:
 	if keys and Input.is_action_just_pressed("throw"):
 		try_throw()
 	if keys and local_car == null and Input.is_action_just_pressed("melee"):
-		net.request_melee(-camera.global_transform.basis.z)
+		net.melee.request_melee(-camera.global_transform.basis.z)
 	if keys and Input.is_action_just_pressed("ping"):
 		try_mark()
 	if keys and Input.is_action_just_pressed("team") and net.strike_mode:

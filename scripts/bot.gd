@@ -307,9 +307,9 @@ func _zombie(delta: float) -> void:
 		return
 	var to := prey.global_position - body.global_position
 	var flat := Vector2(to.x, to.z)
-	if flat.length() < NetSession.MELEE_RANGE - 0.5 and absf(to.y) < 1.4:
+	if flat.length() < NetMelee.MELEE_RANGE - 0.5 and absf(to.y) < 1.4:
 		_face(flat)
-		net.host_melee(id, Vector3(to.x, 0.0, to.z), NetSession.now())
+		net.melee.host_melee(id, Vector3(to.x, 0.0, to.z), NetSession.now())
 		body.step(Vector2.ZERO, false, delta)
 		return
 	var kind := maxi(net.strike.kind_of(id), 0)

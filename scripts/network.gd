@@ -63,12 +63,24 @@ const VERSION_TAG := "CGV:"
 const REFUSE_TAG := "CGX:"
 
 var magic := NetMagic.new()
+var walling := NetWalls.new()
+var melee := NetMelee.new()
+var chat := NetChat.new()
 var hats := NetLooks.new()
 
 func _init() -> void:
 	magic.name = "Magic"
 	magic.net = self
 	add_child(magic)
+	walling.name = "Walls"
+	walling.net = self
+	add_child(walling)
+	melee.name = "Melee"
+	melee.net = self
+	add_child(melee)
+	chat.name = "Chat"
+	chat.net = self
+	add_child(chat)
 	hats.name = "Looks"
 	hats.net = self
 	add_child(hats)
@@ -335,7 +347,7 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 		if back.has("score"):
 			broadcast_round(false) # everyone sees the restored score
 	for w in walls:
-		_rpc_wall.rpc_id(id, w[0], w[1])
+		walling._rpc_wall.rpc_id(id, w[0], w[1])
 	if strike_mode and not pack_on.is_empty():
 		_rpc_packs.rpc_id(id, pack_on)
 	if strike_mode:
@@ -1006,194 +1018,10 @@ func host_check_packs(delta: float) -> void:
 func _rpc_packs(flags: Array) -> void:
 	game.show_packs(flags)
 
-# --- chat ----------------------------------------------------------------------
-
-func request_chat(text: String, team_only := false) -> void:
-	if multiplayer.is_server():
-		host_chat(1, text, team_only)
-	elif is_online():
-		_rpc_chat_send.rpc_id(1, text, team_only)
-	else:
-		var clean := Chat.clean(text)
-		if clean != "":
-			apply_chat(multiplayer.get_unique_id(), clean, false)
-
-@rpc("any_peer", "reliable")
-func _rpc_chat_send(text: String, team_only: bool) -> void:
-	if multiplayer.is_server():
-		host_chat(multiplayer.get_remote_sender_id(), text, team_only)
-
-# Host: clean, limit, then pass on (team chat only to the sender's team in Strike).
-func host_chat(sender: int, text: String, team_only := false, at := now()) -> bool:
-	if sender != 1 and not ready_peers.has(sender):
-		return false
-	var clean := Chat.clean(text)
-	if clean == "" or not chat_gate.try_send(sender, at):
-		return false
-	var team := team_only and strike_mode and strike.teams.has(sender)
-	for id in ready_peers:
-		if team and strike.teams.get(id, -1) != strike.teams[sender]:
-			continue
-		_rpc_chat.rpc_id(id, sender, clean, team)
-	if not team or strike.teams.get(1, -1) == strike.teams[sender]:
-		apply_chat(sender, clean, team)
-	return true
-
-@rpc("authority", "reliable")
-func _rpc_chat(sender: int, text: String, team: bool) -> void:
-	apply_chat(sender, text, team)
-
-func apply_chat(sender: int, text: String, team: bool) -> void:
-	var who: String = names.get(sender, local_name if sender == multiplayer.get_unique_id() else "?")
-	game.add_chat(("[TEAM] " if team else "") + who + ": " + text)
-
-# --- knife and map pings ------------------------------------------------------------
-
-const MELEE_RANGE := 2.4
-const MELEE_DAMAGE := 40
-const MELEE_GAP := 0.7
-const MARK_GAP := 1.0
-const MARK_REACH := 400.0
-var last_melee := {} # id -> time
-var last_mark := {}
-
-func request_melee(dir: Vector3) -> void:
-	if multiplayer.is_server():
-		host_melee(1, dir)
-	elif is_online():
-		_rpc_melee_send.rpc_id(1, dir)
-
-@rpc("any_peer", "reliable")
-func _rpc_melee_send(dir: Vector3) -> void:
-	if multiplayer.is_server():
-		host_melee(multiplayer.get_remote_sender_id(), dir)
-
-# Host: a knife swing (Strike only). Hits the nearest enemy within reach, in front.
-func host_melee(sender: int, dir: Vector3, at := now()) -> bool:
-	if not strike_mode or strike.phase != Strike.LIVE or not strike.is_alive(sender):
-		return false
-	var shooter := game.player_of(sender)
-	if shooter == null or (sender != 1 and not ready_peers.has(sender) and not bots.has(sender)) or not shooter.can_shoot() or not dir.is_finite():
-		return false
-	var on_foot: bool = game.local_car == null if sender == 1 else (states.has(sender) and states[sender][3] == -1)
-	var flat := Vector3(dir.x, 0.0, dir.z)
-	if not on_foot or flat.length() < 0.1 or at - last_melee.get(sender, -999.0) < MELEE_GAP:
-		return false
-	flat = flat.normalized()
-	last_melee[sender] = at
-	var where: Vector3 = shooter.global_position
-	var victim := 0
-	var best := MELEE_RANGE + 1.0
-	for id in strike.teams:
-		var body := game.player_of(id)
-		if id == sender or body == null or strike.teams[id] == strike.teams[sender] or not strike.is_alive(id):
-			continue
-		var d: Vector3 = body.global_position - where
-		var planar := Vector3(d.x, 0.0, d.z)
-		if planar.length() <= MELEE_RANGE and absf(d.y) < 1.5 and (planar.length() < 0.3 or planar.normalized().dot(flat) > 0.5) and planar.length() < best:
-			best = planar.length()
-			victim = id
-	if victim != 0:
-		var kind := strike.kind_of(sender)
-		if strike.damage(sender, victim, Strike.ZOMBIE_BITE[kind] if kind >= 0 else MELEE_DAMAGE):
-			_host_kill(sender, victim)
-		broadcast_strike(false)
-	for id in ready_peers:
-		_rpc_melee.rpc_id(id, sender, victim)
-	game.on_melee(sender, victim)
-	return true
-
-@rpc("authority", "reliable")
-func _rpc_melee(sender: int, victim: int) -> void:
-	game.on_melee(sender, victim)
-
-func request_mark(pos: Vector3) -> void:
-	if multiplayer.is_server():
-		host_mark(1, pos)
-	elif is_online():
-		_rpc_mark_send.rpc_id(1, pos)
-
-@rpc("any_peer", "reliable")
-func _rpc_mark_send(pos: Vector3) -> void:
-	if multiplayer.is_server():
-		host_mark(multiplayer.get_remote_sender_id(), pos)
-
-# Host: a ping on the map. In Strike only the sender's team sees it.
-func host_mark(sender: int, pos: Vector3, at := now()) -> bool:
-	if sender != 1 and not ready_peers.has(sender):
-		return false
-	if not pos.is_finite() or at - last_mark.get(sender, -999.0) < MARK_GAP:
-		return false
-	if strike_mode and (not strike.teams.has(sender) or not strike.is_alive(sender)):
-		return false
-	var shooter := game.player_of(sender)
-	var where: Vector3 = shooter.global_position if shooter != null else Vector3.ZERO
-	if sender != 1 and states.has(sender):
-		where = states[sender][1]
-	if where.distance_to(pos) > MARK_REACH:
-		return false
-	last_mark[sender] = at
-	for id in ready_peers:
-		if strike_mode and strike.teams.get(id, -1) != strike.teams[sender]:
-			continue
-		_rpc_mark.rpc_id(id, sender, pos)
-	if not strike_mode or strike.teams.get(1, -1) == strike.teams[sender]:
-		apply_mark(sender, pos)
-	return true
-
-@rpc("authority", "reliable")
-func _rpc_mark(sender: int, pos: Vector3) -> void:
-	apply_mark(sender, pos)
-
-func apply_mark(sender: int, pos: Vector3) -> void:
-	game.add_ping(names.get(sender, local_name if sender == multiplayer.get_unique_id() else "?"), pos)
-
-# --- walls ---------------------------------------------------------------------
-
-func request_wall(pos: Vector3, yaw: float) -> void:
-	if multiplayer.is_server():
-		host_wall(1, pos, yaw)
-	elif is_online():
-		_rpc_place_wall.rpc_id(1, pos, yaw)
-
-@rpc("any_peer", "reliable")
-func _rpc_place_wall(pos: Vector3, yaw: float) -> void:
-	if multiplayer.is_server():
-		host_wall(multiplayer.get_remote_sender_id(), pos, yaw)
-
 func _on_foot(id: int) -> bool:
 	if id == 1:
 		return game.local_car == null
 	return states.has(id) and states[id][3] == -1
-
-func host_wall(sender: int, pos: Vector3, yaw: float) -> bool:
-	if not pos.is_finite() or not is_finite(yaw) or game.player_of(sender) == null:
-		return false
-	if sender != 1 and not ready_peers.has(sender):
-		return false
-	if strike_mode and (not strike.is_alive(sender) or strike.phase == Strike.OVER):
-		return false
-	if not _on_foot(sender) or _pos_of(sender).distance_to(pos) > Paint.WALL_REACH:
-		return false
-	if wall_counts.get(sender, 0) >= Paint.WALLS_PER_ROUND:
-		return false
-	if game.wall_blocked(pos):
-		return false
-	wall_counts[sender] = wall_counts.get(sender, 0) + 1
-	for id in ready_peers:
-		_rpc_wall.rpc_id(id, pos, yaw)
-	apply_wall(pos, yaw)
-	return true
-
-@rpc("authority", "reliable")
-func _rpc_wall(pos: Vector3, yaw: float) -> void:
-	apply_wall(pos, yaw)
-
-func apply_wall(pos: Vector3, yaw: float) -> void:
-	walls.append([pos, yaw])
-	while walls.size() > Paint.MAX_WALLS:
-		walls.pop_front()
-	game.add_wall(pos, yaw)
 
 # --- paintball ---------------------------------------------------------------
 
