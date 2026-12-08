@@ -64,5 +64,5 @@ func run(t) -> void:
 	t.check(a.camera.target != a.player, "a dead player's camera leaves their body")
 	a.cycle_spectate()
 	t.check(a.spectate_index == 1, "clicking cycles the spectated player")
-	t.check(a.strike_status_text().contains("out until next round"), "dead players are told")
+	t.check(a.hud.strike_status_text().contains("out until next round"), "dead players are told")
 	h.close_all()

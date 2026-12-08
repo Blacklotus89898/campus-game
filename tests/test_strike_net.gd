@@ -54,7 +54,7 @@ func run(t) -> void:
 	s.hp[b_id] = 0
 	host.net.broadcast_strike(false)
 	t.check(await h.wait_until(func(): return a.net.strike.phase == Strike.OVER and a.net.strike.message.contains("Defenders eliminated")), "round over is broadcast")
-	t.check(a.net.strike.wins[Strike.ORANGE] == 1 and a.strike_banner_text().contains("Orange wins"), "banner names the winner: " + a.strike_banner_text())
+	t.check(a.net.strike.wins[Strike.ORANGE] == 1 and a.hud.strike_banner_text().contains("Orange wins"), "banner names the winner: " + a.hud.strike_banner_text())
 	# Next round: everyone healed, visible and back at spawns.
 	s.left = 0.01
 	t.check(await h.wait_until(func(): return a.net.strike.phase == Strike.WARMUP and a.net.strike.round_no == 2 and host.player.visible and a.remotes[1].visible), "next round heals and shows everyone")

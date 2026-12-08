@@ -14,7 +14,7 @@ func run(t) -> void:
 	host.net.round.left = 0.02
 	t.check(await h.wait_until(func(): return a.net.round.phase == Round.ENDED and host.net.round.phase == Round.ENDED), "round ends on both peers")
 	t.check(a.net.scores.get(a_id, 0) == 4, "scores survive the end of the round")
-	t.check(a.banner_text().contains("Winner: A (4)") and a.banner_text().contains("ROUND OVER"), "winner banner: " + a.banner_text())
+	t.check(a.hud.banner_text().contains("Winner: A (4)") and a.hud.banner_text().contains("ROUND OVER"), "winner banner: " + a.hud.banner_text())
 	# No shooting or ramming between rounds.
 	host.player.slow_left = 0.0
 	t.check(not host.net.host_fire(1, Vector3(0, 2, 29), Vector3(0, -1, 0), NetSession.now() + 500.0), "no shooting between rounds")

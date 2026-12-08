@@ -51,6 +51,6 @@ func run(t) -> void:
 	t.check(host.net.scores[1] == 2, "beside the car is safe")
 	# Scoreboard: sorted, best first.
 	host.net.scores[a_id] = 5
-	var text := host.scoreboard_text()
+	var text := host.hud.scoreboard_text()
 	t.check(text.begins_with("1. A  5") and text.contains("2. Host  2"), "scoreboard sorted: " + text)
 	h.close_all()

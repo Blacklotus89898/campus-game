@@ -18,6 +18,7 @@ var roster := Label.new()
 var toast := Label.new()
 var toast_left := 0.0
 var net := NetSession.new()
+var hud := HudText.new(self)
 var local_color := 0 # palette index
 var hopper := Paint.Hopper.new() # local copy, for the HUD and quick refusal
 var splats: Array[MeshInstance3D] = []
@@ -142,7 +143,7 @@ func _add_light_and_hud() -> void:
 	world_env.environment = env
 	add_child(world_env)
 	var hud := CanvasLayer.new()
-	help_label.text = help_text(false)
+	help_label.text = HudText.help_text(false)
 	help_label.position = Vector2(12, 8)
 	hud.add_child(help_label)
 	var credit := Label.new()
@@ -421,19 +422,6 @@ func show_burst(kind: int, center: Vector3, size := 1.0) -> void:
 		tween.parallel().tween_property(blob, "scale", Vector3.ONE * 0.2, 0.35)
 		tween.tween_callback(blob.queue_free)
 
-func magic_status_text() -> String:
-	var parts: Array[String] = ["MAGIC: click lightning"]
-	for kind in [Magic.FIREBALL, Magic.BLAST]:
-		var left: float = spell_ready.get(kind, 0.0) - NetSession.now()
-		parts.append("%s %s %s" % ["G" if kind == Magic.FIREBALL else "F", Magic.NAMES[kind], "ready" if left <= 0.0 else "%.1f s" % left])
-	parts.append("Q stone wall   C dash (+Space: up)")
-	var b: Array = net.magic.buffs.get(multiplayer.get_unique_id(), [0, 0.0])
-	if b[0] == Magic.HASTE:
-		parts.append("HASTE %d s" % ceili(b[1] - NetSession.now()))
-	elif b[0] != 0:
-		parts.append("%s ready" % Magic.RUNE_NAMES[b[0]].to_upper())
-	return "   ".join(parts)
-
 # A throwable flies along the host's points, then goes off.
 func show_throw(_sender: int, kind: int, points: Array) -> void:
 	if points.is_empty():
@@ -659,17 +647,6 @@ func resume() -> void:
 	pause_panel.visible = false
 	pause_panel.waiting = ""
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-
-# Everyone, best first: "1. Name  3".
-func scoreboard_text() -> String:
-	var ids: Array = net.names.keys()
-	if ids.is_empty():
-		ids = [multiplayer.get_unique_id()]
-	ids.sort_custom(func(a, b): return net.scores.get(a, 0) > net.scores.get(b, 0) or (net.scores.get(a, 0) == net.scores.get(b, 0) and a < b))
-	var lines := []
-	for i in ids.size():
-		lines.append("%d. %s  %d" % [i + 1, net.names.get(ids[i], "You"), net.scores.get(ids[i], 0)])
-	return "\n".join(lines)
 
 # Eight spread-out spots on open ground near the main street.
 static func start_spot(index: int) -> Vector3:
@@ -917,7 +894,7 @@ func on_round(fresh: bool) -> void:
 # New Strike state arrived from the host.
 func on_strike(fresh: bool) -> void:
 	var s := net.strike
-	help_label.text = help_text(true)
+	help_label.text = HudText.help_text(true)
 	queue_strike_tips()
 	if fresh:
 		on_round(true)
@@ -1032,68 +1009,15 @@ func cycle_spectate() -> void:
 	spectate_index += 1
 	camera.target = _spectate_target(net.strike)
 
-func strike_banner_text() -> String:
-	var s := net.strike
-	if s.phase == Strike.OVER:
-		return s.message
-	if s.phase == Strike.WARMUP:
-		if not s.can_start():
-			return "Waiting for players on both teams"
-		if s.zombies:
-			return "Wave %d: %d zombies in %d" % [s.round_no, Strike.wave_size(s.round_no), ceili(s.left)]
-		return "Round %d starts in %d" % [s.round_no, ceili(s.left)]
-	return ""
-
-# "A 34 m  B 80 m": how far the bomb sites are (they are hard to find on a big campus).
-func site_distances_text(from: Vector3) -> String:
-	var parts: Array[String] = []
-	for i in sites.size():
-		parts.append("%s %d m" % ["ABCDEFGH"[i], roundi(Vector2(from.x, from.z).distance_to(Vector2(sites[i].x, sites[i].z)))])
-	return "  ".join(parts)
-
 # Where the king-of-the-hill ring can be: the two sites (it alternates).
 func hill_spots() -> Array[Vector3]:
 	return sites
-
-# The key line at the top: Strike keys only in Strike.
-static func help_text(strike: bool, guns := false, magic := false) -> String:
-	var keys := "WASD move    Shift run/drift    Click shoot    Right click aim    E car    Space jump/brake    C dash    "
-	if strike:
-		keys += "Q wall    F plant/defuse    G throw    1-8 buy    V radio    X knife    B ping    Ctrl crouch    "
-	else:
-		keys += "hits change your gun    " if guns else ("G fireball    F blast    Q wall    " if magic else "1-5 weapon    ")
-	return keys + "Tab scores    N map    Enter chat    Esc settings + keys"
-
-func party_status_text() -> String:
-	var p := net.party
-	var me := multiplayer.get_unique_id()
-	match p.mode:
-		Party.HILL:
-			var spots := hill_spots()
-			if spots.is_empty():
-				return ""
-			var center: Vector3 = spots[p.hill_index % spots.size()]
-			var d := roundi(Vector2(player.global_position.x, player.global_position.z).distance_to(Vector2(center.x, center.z)))
-			var here := d <= Party.HILL_RADIUS
-			return "KING OF THE HILL: hold the green ring alone for points (%d m)%s   moves in %d s" % [d, "  - you are in it!" if here else "", ceili(p.hill_left)]
-		Party.TAG:
-			if p.it == me:
-				return "YOU ARE IT: shoot someone to pass it on. Everyone else is scoring!"
-			if p.it != 0:
-				return "TAG: %s is it (green cone). Run! A point a second while you are not it" % net.names.get(p.it, "Someone")
-		Party.MAGIC:
-			return magic_status_text()
-		Party.GUNS:
-			var score: int = net.scores.get(me, 0)
-			var step := mini(score / Party.HITS_PER_GUN, Party.LADDER.size() - 1)
-			return "GUN GAME: gun %d of %d (%s)   %d hits to win" % [step + 1, Party.LADDER.size(), Weapon.get_def(Party.gun_for(score)).name, maxi(Party.GUN_WIN - score, 0)]
-	return ""
 
 # Show the hill ring and who is "it".
 func on_party() -> void:
 	var p := net.party
 	if not net.strike_mode:
-		help_label.text = help_text(false, p.mode == Party.GUNS, p.mode == Party.MAGIC)
+		help_label.text = HudText.help_text(false, p.mode == Party.GUNS, p.mode == Party.MAGIC)
 	if hill_ring == null:
 		hill_ring = MeshInstance3D.new()
 		var mesh := CylinderMesh.new()
@@ -1137,117 +1061,6 @@ func _place_it_mark() -> void:
 	if it_mark.visible:
 		it_mark.global_position = who.global_position + Vector3.UP * 2.6
 
-func strike_status_text() -> String:
-	var s := net.strike
-	var me := multiplayer.get_unique_id()
-	if not s.teams.has(me):
-		return ""
-	if s.zombies:
-		return zombie_status_text()
-	var role := "ATTACK" if s.teams[me] == s.attacker_team() else "DEFEND"
-	var line := "%s %s   HP %d" % [Strike.TEAM_NAMES[s.teams[me]], role, s.hp.get(me, 0)]
-	if not s.is_alive(me) and s.phase != Strike.WARMUP:
-		line += "   (out until next round)"
-	var eye: Node3D = local_car if local_car != null else (camera.target if camera.target != null else player)
-	line += "   " + site_distances_text(eye.global_position)
-	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
-	if s.utility.get(me, 0) != Strike.NO_UTILITY:
-		line += " + %s (G)" % Strike.UTILITY_NAMES[s.utility[me]]
-	if s.phase == Strike.WARMUP:
-		var menu: Array[String] = []
-		for i in Weapon.TABLE.size():
-			menu.append("%d %s%s" % [i + 1, Weapon.TABLE[i].name, "" if Weapon.TABLE[i].price == 0 else " $" + str(Weapon.TABLE[i].price)])
-		menu.append("%d Smoke $%d" % [Strike.BUY_SMOKE + 1, Strike.UTILITY_PRICES[Strike.SMOKE]])
-		menu.append("%d Flash $%d" % [Strike.BUY_FLASH + 1, Strike.UTILITY_PRICES[Strike.FLASH]])
-		menu.append("%d Fire $%d" % [Strike.BUY_FIRE + 1, Strike.UTILITY_PRICES[Strike.FIRE]])
-		menu.append("%d Decoy $%d" % [Strike.BUY_DECOY + 1, Strike.UTILITY_PRICES[Strike.DECOY]])
-		line += "\nBUY: " + "   ".join(menu)
-	if s.bomb == Strike.PLANTED:
-		line += "\nBOMB PLANTED  %s   %s" % [Round.clock_text(s.bomb_left), "hold F near it to defuse" if role == "DEFEND" else "protect it"]
-	elif s.bomb == Strike.NO_BOMB and s.phase == Strike.LIVE:
-		var bomb_line := "stop them planting at A or B"
-		if role == "ATTACK":
-			if s.carrier == me:
-				bomb_line = "YOU HAVE THE BOMB: hold F on a yellow site to plant it"
-			elif s.carrier == 0:
-				bomb_line = "the bomb is on the ground: pick it up (orange square on the map)"
-			else:
-				bomb_line = "%s has the bomb: cover them to a site" % net.names.get(s.carrier, "A teammate")
-		line += "\n" + bomb_line
-	if s.progress > 0.0:
-		line += "   %d%%" % int(s.progress * 100.0)
-	return line
-
-func zombie_status_text() -> String:
-	var s := net.strike
-	var me := multiplayer.get_unique_id()
-	var line := "SURVIVOR   HP %d   Wave %d%s: %d zombie(s) left" % [s.hp.get(me, 0), s.round_no, "  BOSS WAVE" if s.round_no % 5 == 0 else "", s.alive(Strike.ZOMBIES)]
-	if not s.is_alive(me) and s.phase != Strike.WARMUP:
-		line += "   (down until the next wave)"
-	line += "   $%d  %s" % [s.money.get(me, 0), Weapon.get_def(s.weapon.get(me, 0)).name]
-	if s.utility.get(me, 0) != Strike.NO_UTILITY:
-		line += " + %s (G)" % Strike.UTILITY_NAMES[s.utility[me]]
-	if s.phase == Strike.WARMUP:
-		var menu: Array[String] = []
-		for i in Weapon.TABLE.size():
-			menu.append("%d %s%s" % [i + 1, Weapon.TABLE[i].name, "" if Weapon.TABLE[i].price == 0 else " $" + str(Weapon.TABLE[i].price)])
-		menu.append("%d Smoke $%d" % [Strike.BUY_SMOKE + 1, Strike.UTILITY_PRICES[Strike.SMOKE]])
-		menu.append("%d Flash $%d" % [Strike.BUY_FLASH + 1, Strike.UTILITY_PRICES[Strike.FLASH]])
-		menu.append("%d Fire $%d" % [Strike.BUY_FIRE + 1, Strike.UTILITY_PRICES[Strike.FIRE]])
-		menu.append("%d Decoy $%d" % [Strike.BUY_DECOY + 1, Strike.UTILITY_PRICES[Strike.DECOY]])
-		line += "
-BUY: " + "   ".join(menu)
-	elif s.phase == Strike.LIVE:
-		line += "
-Zombies only bite up close: keep moving, stick together, and use the upstairs windows"
-	return line
-
-func strike_scoreboard_text() -> String:
-	var s := net.strike
-	var out := []
-	for team in [Strike.BLUE, Strike.ORANGE]:
-		out.append("%s  %d" % [s.team_name(team).to_upper(), s.wins[team]])
-		var ids: Array = []
-		for id in s.teams:
-			if s.teams[id] == team:
-				ids.append(id)
-		ids.sort_custom(func(a, b): return net.scores.get(a, 0) > net.scores.get(b, 0) or (net.scores.get(a, 0) == net.scores.get(b, 0) and a < b))
-		for id in ids:
-			var st: Array = s.stats.get(id, [0, 0, 0, 0, 0, 0])
-			var extra := ""
-			if st.size() > 4 and st[4] > 0:
-				extra += "  dmg %d" % st[4]
-			if st.size() > 5 and st[5] > 0:
-				extra += "  heads %d" % st[5]
-			if st[2] > 0:
-				extra += "  plants %d" % st[2]
-			if st[3] > 0:
-				extra += "  defuses %d" % st[3]
-			out.append("  %s   %d / %d%s%s" % [net.names.get(id, "You"), st[0], st[1], extra, "" if s.is_alive(id) or s.phase != Strike.LIVE else "  (out)"])
-	out.append("(kills / deaths)")
-	var top := s.top_damage()
-	if top[0] != 0:
-		out.append("Most damage: %s (%d)" % [net.names.get(top[0], "You"), top[1]])
-	if s.match_over:
-		var best := s.mvp()
-		if best != 0:
-			var st: Array = s.stats[best]
-			out.push_front("MVP: %s  (%d kills, %d plants, %d defuses)\n" % [net.names.get(best, "You"), st[0], st[2], st[3]])
-		out.push_front("MATCH OVER: %s %d - %d %s" % [Strike.TEAM_NAMES[0], s.wins[0], s.wins[1], Strike.TEAM_NAMES[1]])
-	return "\n".join(out)
-
-func banner_text() -> String:
-	if net.strike_mode:
-		return strike_banner_text()
-	if net.round.phase != Round.ENDED:
-		return ""
-	var ids := Round.winners(net.scores)
-	var who := []
-	for id in ids:
-		who.append(net.names.get(id, "You"))
-	var line := "No points this round" if ids.is_empty() else ("Winner: " if ids.size() == 1 else "Tie: ") + ", ".join(who) + " (%d)" % net.scores[ids[0]]
-	return "ROUND OVER\n%s\nNext round in %d" % [line, ceili(net.round.left)]
-
 func on_foot_ids(session: NetSession) -> Array:
 	var out := []
 	if local_car == null:
@@ -1256,12 +1069,6 @@ func on_foot_ids(session: NetSession) -> Array:
 		if session.states.has(id) and session.states[id][3] == -1:
 			out.append(id)
 	return out
-
-func _roster_lines() -> Array:
-	var lines := []
-	for id in net.names:
-		lines.append("%s  %d" % [net.names[id], net.scores.get(id, 0)])
-	return lines
 
 # Fire at the crosshair (the middle of the screen). Only on foot.
 func try_fire() -> bool:
@@ -1596,14 +1403,14 @@ func _physics_process(delta: float) -> void:
 	crosshair.text = "·" if aim_now else "+"
 	_tick_sounds(delta)
 	prompt.visible = _nearest_free_car() >= 0 and local_car == null
-	roster.text = net.status() + ("\n" + "\n".join(_roster_lines()) if not net.names.is_empty() else "")
+	roster.text = net.status() + ("\n" + "\n".join(hud._roster_lines()) if not net.names.is_empty() else "")
 	if net.strike_mode:
 		var s := net.strike
 		round_label.text = "Blue %d : %d Orange    Round %d    %s" % [s.wins[0], s.wins[1], s.round_no, Round.clock_text(s.left) if s.phase == Strike.LIVE else "--:--"]
-		status.text = strike_status_text()
+		status.text = hud.strike_status_text()
 	else:
 		round_label.text = "Round %d   %s" % [net.round.number, Round.clock_text(net.round.left)] if net.round.phase == Round.RUNNING else "Round %d" % net.round.number
-		status.text = party_status_text()
+		status.text = hud.party_status_text()
 		_place_it_mark()
 	update_minimap(not Chat.typing and Input.is_action_pressed("map"))
 	if pause_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -1632,15 +1439,13 @@ func _physics_process(delta: float) -> void:
 		try_mark()
 	if keys and Input.is_action_just_pressed("team") and net.strike_mode:
 		net.request_team(1 - net.strike.teams.get(multiplayer.get_unique_id(), 0))
-	banner.text = banner_text()
+	banner.text = hud.banner_text()
 	if banner.text != "" and xp_summary != "" and (net.round.phase == Round.ENDED or (net.strike_mode and net.strike.phase == Strike.OVER)):
-		banner.text += "
-
-" + xp_summary
+		banner.text += "\n\n" + xp_summary
 	banner.visible = banner.text != ""
 	scoreboard.visible = (keys and Input.is_action_pressed("scores")) or banner.visible
 	if scoreboard.visible:
-		scoreboard.text = "SCOREBOARD\n" + (strike_scoreboard_text() if net.strike_mode else scoreboard_text())
+		scoreboard.text = "SCOREBOARD\n" + (hud.strike_scoreboard_text() if net.strike_mode else hud.scoreboard_text())
 	flash.color.a = maxf(flash.color.a - delta * 0.8, 0.0)
 	_tick_effects(delta)
 	_tick_tips(delta)
@@ -1789,8 +1594,7 @@ func bank_xp(earned: int, won: bool, bonus: int) -> String:
 			player.figure.set_hat(my_hat())
 	if streaks.best >= 3:
 		lines.append("Best streak: %d" % streaks.best)
-	return "
-".join(lines)
+	return "\n".join(lines)
 
 func add_remote(id: int, display_name: String, color_index := -1) -> void:
 	if id == multiplayer.get_unique_id() or remotes.has(id):

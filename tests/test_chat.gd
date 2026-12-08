@@ -78,7 +78,7 @@ func run(t) -> void:
 	t.check(not Chat.typing, "Esc closes without sending")
 
 	# Site distances on the HUD.
-	var text := host.site_distances_text(host.sites[0])
+	var text := host.hud.site_distances_text(host.sites[0])
 	t.check(text.begins_with("A 0 m  B ") and text.ends_with(" m"), "site distances: " + text)
 	h.close_all()
 	Chat.typing = false

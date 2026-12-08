@@ -63,7 +63,7 @@ func run(t) -> void:
 	host.net.host_fire(1, Vector3(0, 1.2, 29), Vector3(1, 0, 0), NetSession.now() + 50.0)
 	t.check(host.net.party.it == a_id, "the host tags A")
 	t.check(await h.wait_until(func(): return a.net.party.it == a_id), "A knows it is it")
-	t.check(a.party_status_text().begins_with("YOU ARE IT"), "and the HUD says so")
+	t.check(a.hud.party_status_text().begins_with("YOU ARE IT"), "and the HUD says so")
 	t.check(host.net.scores.get(1, 0) == 0, "a tag scores nothing by itself")
 	# Points tick for the runner.
 	var before: int = host.net.scores.get(1, 0)
