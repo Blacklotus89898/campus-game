@@ -88,6 +88,8 @@ func snap() -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit:
 		wanted = hit.position.move_toward(focus, 0.5)
+	if wanted.distance_to(focus) < 0.2: # a wall right behind: stay just off the focus
+		wanted = focus + (wanted - focus).normalized() * 0.2 if not wanted.is_equal_approx(focus) else focus + offset(yaw, pitch, 0.2)
 	global_position = wanted
 	look_at(focus)
 	if trauma > 0.0 and Settings.shake:
