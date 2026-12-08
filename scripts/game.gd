@@ -27,6 +27,10 @@ var scoreboard := Label.new()
 var round_label := Label.new()
 var sfx := Sfx.new()
 var marker := Label.new()
+var hit_arrows := HitArrows.new()
+var announce := Label.new() # streak callouts, big and short
+var announce_left := 0.0
+var streaks := Streaks.new()
 var scope := ScopeOverlay.new()
 var marker_left := 0.0
 var feed := Label.new()
@@ -212,6 +216,19 @@ func _add_light_and_hud() -> void:
 	marker.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	marker.visible = false
 	hud.add_child(marker)
+	hit_arrows.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hit_arrows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(hit_arrows)
+	announce.add_theme_font_size_override("font_size", 44)
+	announce.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
+	announce.add_theme_color_override("font_outline_color", Color(0.25, 0.1, 0))
+	announce.add_theme_constant_override("outline_size", 8)
+	announce.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	announce.position.y += 110
+	announce.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	announce.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	announce.visible = false
+	hud.add_child(announce)
 	feed.add_theme_font_size_override("font_size", 20)
 	feed.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
 	feed.position.y += 230 # below the minimap
@@ -384,6 +401,7 @@ func show_spell(kind: int, caster: int, from: Vector3, to: Vector3, delay: float
 		spell_ready[kind] = maxf(spell_ready.get(kind, 0.0), NetSession.now() + Magic.WAIT[kind] - 0.1)
 
 func show_burst(kind: int, center: Vector3) -> void:
+	shake_near(center, 25.0, 0.45)
 	sfx.play("boom", Sfx.volume_for(player.global_position.distance_to(center)) - (6.0 if kind == Magic.FIREBALL else 0.0))
 	var radius: float = Magic.RADIUS[kind]
 	for i in 14:
@@ -495,6 +513,7 @@ func add_fire(at: Vector3) -> void:
 	root.global_position = at
 	fire_nodes.append([at, NetSession.now() + Throwable.FIRE_TIME, root])
 	sfx.play("boom", Sfx.volume_for(player.global_position.distance_to(at)) - 6.0)
+	shake_near(at, 15.0, 0.3)
 
 func douse_fires(smoke_at: Vector3) -> void:
 	for f in fire_nodes:
@@ -510,10 +529,12 @@ func on_flash(at: Vector3) -> void:
 	var clear: bool = hit.is_empty() or hit.position.distance_to(at) < 0.6
 	var t := Throwable.blind_time(eye, -camera.global_transform.basis.z, at, clear and not Throwable.smoked(eye, at, net.smokes))
 	sfx.play("boom", Sfx.volume_for(eye.distance_to(at)))
+	shake_near(at, 15.0, 0.25)
 	if t > 0.0:
 		blind_left = maxf(blind_left, t)
 
 func _tick_effects(delta: float) -> void:
+	_tick_figures()
 	var t := NetSession.now()
 	for cloud in smokes:
 		if cloud[1] <= t and is_instance_valid(cloud[2]):
@@ -1256,10 +1277,23 @@ func id_of(p: Player) -> int:
 			return id
 	return 0
 
+# Everyone holds what they shoot with (nothing when out of the round).
+func _tick_figures() -> void:
+	var me := multiplayer.get_unique_id() if net.is_online() else 1
+	var ids: Array = net.names.keys() if not net.names.is_empty() else [me]
+	for id in ids:
+		var p := player if id == me else remotes.get(id) as Player
+		if p == null or p.figure == null:
+			continue
+		var out: bool = net.strike_mode and not net.strike.is_alive(id)
+		p.figure.set_item(Figure.NONE if out else net.weapon_of(id))
+
 func show_shot(shooter: int, to: Vector3, color: Color) -> void:
 	var from_player := player_of(shooter)
 	if from_player == null:
 		return
+	if from_player.figure != null:
+		from_player.figure.kick()
 	var from := from_player.global_position + Vector3.UP * 1.4
 	var length := from.distance_to(to)
 	if length < 0.1:
@@ -1350,8 +1384,31 @@ func add_feed(text: String, mine: bool) -> void:
 		marker.visible = true
 		marker_left = 0.4
 
-func on_local_hit(color: Color) -> void:
+func on_local_hit(color: Color, source := Vector3.INF) -> void:
 	flash.color = Color(color.r, color.g, color.b, 0.5)
+	hit_arrows.add(source)
+	camera.shake(0.35)
+
+# The local player took a kill (or a scoring hit in a free mode): maybe a streak callout.
+# Shake the camera for something going off near the local player.
+func shake_near(at: Vector3, reach: float, most: float) -> void:
+	var d := player.global_position.distance_to(at)
+	if d < reach:
+		camera.shake(most * (1.0 - d / reach))
+
+func on_local_score() -> void:
+	var line := streaks.kill(NetSession.now())
+	if line != "":
+		show_announce(line)
+
+func show_announce(line: String) -> void:
+	announce.text = line
+	announce.visible = true
+	announce.scale = Vector2.ONE * 1.4
+	announce.pivot_offset = announce.size / 2.0
+	announce.create_tween().tween_property(announce, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK)
+	announce_left = 2.0
+	sfx.play("win", -4.0)
 
 # --- chat ----------------------------------------------------------------------
 
@@ -1453,6 +1510,10 @@ func _tick_tips(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	marker_left = maxf(marker_left - delta, 0.0)
+	announce_left = maxf(announce_left - delta, 0.0)
+	announce.visible = announce_left > 0.0
+	hit_arrows.from = Vector2(player.global_position.x, player.global_position.z)
+	hit_arrows.yaw = camera.yaw
 	marker.visible = marker_left > 0.0
 	_tick_pings(delta)
 	feed_left = maxf(feed_left - delta, 0.0)
@@ -1473,6 +1534,7 @@ func _physics_process(delta: float) -> void:
 			elif s.bomb == Strike.EXPLODED:
 				sfx.play("boom")
 				flash.color = Color(1.0, 0.6, 0.2, 0.7)
+				shake_near(s.bomb_pos, 60.0, 1.0)
 		if s.bomb == Strike.PLANTED:
 			_last_beep -= delta
 			if _last_beep <= 0.0:

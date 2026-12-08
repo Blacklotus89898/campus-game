@@ -23,6 +23,7 @@ static var bindings: Dictionary = {} # action -> physical keycode, only the chan
 static var fullscreen := false
 static var vsync := true
 static var shadows := true
+static var shake := true # camera shake on hits and blasts
 static var max_fps := 0 # 0: no cap
 static var render_scale := 1.0 # 3D resolution, 0.5..1: lower is faster
 const FPS_CHOICES: Array[int] = [0, 30, 60, 120, 144, 240]
@@ -61,6 +62,7 @@ static func save(path := "") -> Error:
 	cfg.set_value("video", "fullscreen", fullscreen)
 	cfg.set_value("video", "vsync", vsync)
 	cfg.set_value("video", "shadows", shadows)
+	cfg.set_value("video", "shake", shake)
 	cfg.set_value("video", "max_fps", max_fps)
 	cfg.set_value("video", "render_scale", render_scale)
 	cfg.set_value("profile", "name", player_name)
@@ -88,6 +90,7 @@ static func load_from(path := "") -> void:
 	fullscreen = cfg.get_value("video", "fullscreen", fullscreen) == true
 	vsync = cfg.get_value("video", "vsync", vsync) != false
 	shadows = cfg.get_value("video", "shadows", shadows) != false
+	shake = cfg.get_value("video", "shake", shake) != false
 	max_fps = int(_num(cfg.get_value("video", "max_fps", max_fps), max_fps))
 	render_scale = _num(cfg.get_value("video", "render_scale", render_scale), render_scale)
 	var saved_name = cfg.get_value("profile", "name", player_name)
@@ -125,6 +128,7 @@ static func reset() -> void:
 	fullscreen = false
 	vsync = true
 	shadows = true
+	shake = true
 	max_fps = 0
 	render_scale = 1.0
 	player_name = "Player"

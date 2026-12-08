@@ -25,6 +25,11 @@ var kick := 0.0 # degrees of wider view that fade (a dash)
 func kick_fov(degrees: float) -> void:
 	kick = degrees
 
+var trauma := 0.0 # 0..1: camera shake, fades; the shake grows with its square
+
+func shake(amount: float) -> void:
+	trauma = clampf(trauma + amount, 0.0, 1.0)
+
 static func offset(at_yaw: float, at_pitch: float, dist: float) -> Vector3:
 	return Vector3(0, sin(at_pitch), cos(at_pitch)).rotated(Vector3.UP, at_yaw) * dist
 
@@ -65,6 +70,7 @@ func _physics_process(delta: float) -> void:
 		pad_look(Input.get_vector("look_left", "look_right", "look_up", "look_down"), delta)
 	aim = move_toward(aim, 1.0 if aiming else 0.0, delta * 6.0)
 	kick = move_toward(kick, 0.0, delta * 25.0)
+	trauma = move_toward(trauma, 0.0, delta * 1.6)
 	fov = Settings.fov - aim_zoom * aim + kick
 	# Swing back behind a moving car once the mouse has been still.
 	if target is Car and idle >= RECENTER_DELAY and absf(target.speed) > 0.5:
@@ -84,3 +90,9 @@ func snap() -> void:
 		wanted = hit.position.move_toward(focus, 0.5)
 	global_position = wanted
 	look_at(focus)
+	if trauma > 0.0 and Settings.shake:
+		var k := trauma * trauma
+		var t := Time.get_ticks_msec() / 1000.0
+		rotate_object_local(Vector3.RIGHT, sin(t * 47.0) * 0.035 * k)
+		rotate_object_local(Vector3.UP, sin(t * 39.0 + 1.3) * 0.035 * k)
+		rotate_object_local(Vector3.FORWARD, sin(t * 31.0 + 2.1) * 0.025 * k)

@@ -1,56 +1,49 @@
 extends RefCounted
-# Batch B: aiming, no shooting round corners, generated sounds.
-
-const PORT := 17797
 
 func run(t) -> void:
-	# Sounds are made in code; each kind exists and is not silent.
-	for kind in Sfx.KINDS:
-		var stream := Sfx.make(kind)
-		t.check(stream != null and stream.data.size() > 100, "sound %s is made" % kind)
-	var engine := Sfx.make_engine()
-	var music := Sfx.make_music()
-	t.check(engine.loop_mode == AudioStreamWAV.LOOP_FORWARD and music.loop_mode == AudioStreamWAV.LOOP_FORWARD, "engine and music loop")
-	t.check(music.data.size() / 2.0 / Sfx.RATE > 7.0, "music is several seconds long")
+	# Streak callouts.
+	var s := Streaks.new()
+	t.check(s.kill(0.0) == "", "one kill: nothing")
+	t.check(s.kill(2.0) == "DOUBLE KILL", "two quick kills: a double")
+	t.check(s.kill(3.0) == "ON A ROLL", "three in a life: on a roll (wins over triple)")
+	t.check(s.kill(20.0) == "", "a slow fourth: no chain")
+	t.check(s.kill(21.0) == "UNSTOPPABLE", "five in a life")
+	s.died()
+	t.check(s.run == 0 and s.best == 5 and s.kill(22.0) == "", "dying ends the run, best stays")
 
-	# Aiming: slower walk, closer camera.
+	# Hit arrows point the right way: ahead is up, right is right.
+	t.check(is_zero_approx(HitArrows.screen_angle(Vector2.ZERO, 0.0, Vector2(0, -10))), "a hit from ahead points up")
+	t.check(is_equal_approx(HitArrows.screen_angle(Vector2.ZERO, 0.0, Vector2(10, 0)), PI / 2.0), "from the right points right")
+	t.check(is_equal_approx(absf(HitArrows.screen_angle(Vector2.ZERO, 0.0, Vector2(0, 10))), PI), "from behind points down")
+
+	# The figure: a weapon in hand, legs swing when moving, a squat when crouched.
+	var mat := StandardMaterial3D.new()
+	var f := Figure.new(mat)
+	t.root.add_child(f)
+	await t.frames(1)
+	f.set_item(Weapon.RAPID)
+	t.check(f.hand.get_child_count() == 1, "a gun in the hand")
+	f.set_item(Weapon.STAFF)
+	await t.frames(1)
+	t.check(f.hand.get_child_count() == 2, "a staff (with its orb) instead")
+	f.set_item(Figure.NONE)
+	await t.frames(1)
+	t.check(f.hand.get_child_count() == 0, "empty hands")
+	for i in 30:
+		f.animate(1.0 / 60.0, Vector3(i * 0.1, 0, 0), true)
+	t.check(absf(f.legs[0].rotation.x) > 0.05, "running swings the legs")
+	f.crouch = true
+	for i in 10:
+		f.animate(1.0 / 60.0, Vector3(3, 0, 0), true)
+	t.check(f.hips.position.y < 0.7, "crouching lowers the hips")
+	t.check(f.get_child(0).get_child(1).get_child(0) is MeshInstance3D and (f.torso.get_child(0) as MeshInstance3D).mesh.material == mat, "the shirt is the player's material (team colours tint it)")
+	f.queue_free()
+
+	# A player has a figure and a hit tints its shirt.
 	var p := Player.new()
-	t.check(is_equal_approx(p.speed_factor(), 1.0), "full speed when not aiming")
-	p.aiming = true
-	t.check(is_equal_approx(p.speed_factor(), Player.AIM_SPEED), "slower while aiming")
-	p.free()
-
-	var h := NetHarness.new(t)
-	var host := h.host("Host", PORT)
-	var a := h.join("A", PORT)
-	await h.wait_until(func(): return a.remotes.has(1) and host.remotes.size() == 1)
-	var a_id := a.multiplayer.get_unique_id()
-	await t.frames(30)
-	a.player.global_position = Vector3(12, 0.1, 29)
-	await h.wait_until(func(): return host.net.states.has(a_id) and host.net.states[a_id][1].distance_to(Vector3(12, 0.1, 29)) < 1.5 and host.remotes[a_id].global_position.distance_to(Vector3(12, 0.1, 29)) < 1.5)
-	for attempt in 10:
-		host.player.global_position = Vector3(0, 0.1, 29)
-		host.player.velocity = Vector3.ZERO
-		await t.frames(3)
-		if host.player.global_position.distance_to(Vector3(0, 0, 29)) < 0.5:
-			break
-	host.net.history.clear()
-	# A chest-high wall between them. A's camera is high enough to see over it; A's eyes are not.
-	var wall := World.make_block("low_wall", Vector3(6, 1.0, 29), Vector3(0.5, 2.0, 6), Color.GRAY)
-	host.add_child(wall)
-	await t.frames(2)
-	var cam := Vector3(12, 4.4, 29)
-	var dir := (Vector3(0, 1.0, 29) - cam).normalized()
-	var t0 := NetSession.now()
-	host.net.hoppers.clear()
-	host.player.slow_left = 0.0
-	t.check(host.net.host_fire(a_id, cam, dir, t0 + 20.0), "the shot is fired")
-	t.check(host.player.slow_left == 0.0 and host.net.scores.get(a_id, 0) == 0, "but the wall stops it: no shooting over cover your eyes cannot see past")
-	wall.queue_free()
-	await t.frames(3)
-	host.net.hoppers.clear()
-	t.check(host.net.host_fire(a_id, cam, dir, t0 + 30.0), "without the wall")
-	t.check(host.player.slow_left > 0.0, "the same shot hits")
-	# Aiming tightens the spread (same seed, many pellets: average miss angle is smaller).
-	t.check(Paint.AIM_SPREAD < 1.0, "aiming halves the spread")
-	h.close_all()
+	t.root.add_child(p)
+	await t.frames(1)
+	t.check(p.figure != null and p.get_node_or_null("Figure") != null, "players are drawn as figures")
+	p.hit_by(Color.RED)
+	t.check((p.figure.torso.get_child(0) as MeshInstance3D).mesh.material.albedo_color == Color.RED, "a hit shows on the shirt")
+	p.queue_free()

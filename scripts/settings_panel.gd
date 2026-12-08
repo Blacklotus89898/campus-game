@@ -15,6 +15,7 @@ var fullscreen_check := CheckBox.new()
 var music_check := CheckBox.new()
 var vsync_check := CheckBox.new()
 var shadows_check := CheckBox.new()
+var shake_check := CheckBox.new()
 var fps_button := OptionButton.new()
 var scale_slider := HSlider.new()
 var extra := VBoxContainer.new() # the pause menu adds its buttons here
@@ -60,6 +61,11 @@ func _ready() -> void:
 		Settings.shadows = on
 		_store_video())
 	video.add_child(shadows_check)
+	shake_check.text = "Camera shake"
+	shake_check.toggled.connect(func(on: bool):
+		Settings.shake = on
+		_store_video())
+	video.add_child(shake_check)
 	for fps in Settings.FPS_CHOICES:
 		fps_button.add_item("No FPS cap" if fps == 0 else "Max %d FPS" % fps, fps)
 	fps_button.item_selected.connect(func(i: int):
@@ -146,6 +152,7 @@ func sync_from_settings() -> void:
 	music_check.set_pressed_no_signal(Settings.music)
 	vsync_check.set_pressed_no_signal(Settings.vsync)
 	shadows_check.set_pressed_no_signal(Settings.shadows)
+	shake_check.set_pressed_no_signal(Settings.shake)
 	fps_button.select(maxi(fps_button.get_item_index(Settings.max_fps), 0))
 	scale_slider.set_value_no_signal(Settings.render_scale)
 	refresh_keys()

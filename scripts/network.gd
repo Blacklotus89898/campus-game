@@ -626,6 +626,9 @@ func _rpc_kill(killer: int, victim: int, head := false) -> void:
 func apply_kill(killer: int, victim: int, head := false) -> void:
 	if victim == multiplayer.get_unique_id():
 		game.on_killed_by(killer, names.get(killer, "?"))
+		game.streaks.died()
+	elif killer == multiplayer.get_unique_id():
+		game.on_local_score()
 	game.add_feed("%s %s %s" % [names.get(killer, "?"), "[head]>" if head else ">", names.get(victim, "?")], killer == multiplayer.get_unique_id())
 
 # --- strike mode ---------------------------------------------------------------
@@ -1331,7 +1334,10 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 		if target != null and not strike_mode:
 			target.hit_by(Paint.HIT_COLOR)
 		if victim == multiplayer.get_unique_id():
-			game.on_local_hit(Paint.HIT_COLOR)
+			var from := game.player_of(shooter)
+			game.on_local_hit(Paint.HIT_COLOR, from.global_position if from != null else Vector3.INF)
+		elif shooter == multiplayer.get_unique_id() and not strike_mode:
+			game.on_local_score() # free modes: a scoring hit counts for streaks
 	else:
 		game.add_splat(to, normal, Paint.HOLE_COLOR)
 
@@ -1416,7 +1422,10 @@ func apply_burst(kind: int, caster: int, center: Vector3, hits: Array, score: in
 		if target != null:
 			target.pop(hit[1], Magic.COLORS[kind])
 		if victim == multiplayer.get_unique_id():
-			game.on_local_hit(Magic.COLORS[kind])
+			game.on_local_hit(Magic.COLORS[kind], center)
+			game.camera.shake(0.4)
+		elif caster == multiplayer.get_unique_id():
+			game.on_local_score()
 
 # Host: cars driven fast enough hit walkers. Called every physics frame.
 func host_check_rams(at := now()) -> void:
@@ -1455,7 +1464,8 @@ func apply_ram(driver: int, victim: int, impulse: Vector3, hard: bool, score: in
 	if target != null:
 		target.rammed(color, impulse, hard)
 	if victim == multiplayer.get_unique_id() and hard:
-		game.on_local_hit(color)
+		var car := game.player_of(driver)
+		game.on_local_hit(color, car.global_position if car != null else Vector3.INF)
 
 func color_of(id: int) -> Color:
 	if id == multiplayer.get_unique_id():

@@ -38,7 +38,7 @@ var display_name := ""
 var view_yaw := 0.0
 var collider := CollisionShape3D.new()
 var crouching := false
-var body_mesh := MeshInstance3D.new()
+var figure: Figure # the visible person (boxes, animated); the collider stays a capsule
 var height := HEIGHT # current body height (crouching shrinks it)
 var slow_left := 0.0
 var frozen := false # warm-up: no moving or shooting
@@ -71,19 +71,11 @@ func _ready() -> void:
 	collider.position.y = HEIGHT / 2
 	add_child(collider)
 	floor_snap_length = 0.5
-	var mesh := CapsuleMesh.new()
-	mesh.radius = 0.4
-	mesh.height = HEIGHT
 	own_color = color
 	body_material.albedo_color = color
-	mesh.material = body_material
-	body_mesh.mesh = mesh
-	body_mesh.position.y = HEIGHT / 2
-	add_child(body_mesh)
-	var visor := World.make_mesh(Vector3(0.5, 0.2, 0.3), Color(0.1, 0.1, 0.12))
-	visor.position = Vector3(0, HEIGHT * 0.8, -0.4)
-	visor.name = "Visor"
-	add_child(visor)
+	figure = Figure.new(body_material)
+	figure.name = "Figure"
+	add_child(figure)
 	if display_name != "":
 		var tag := Label3D.new()
 		tag.text = display_name
@@ -93,6 +85,16 @@ func _ready() -> void:
 		tag.position.y = HEIGHT + 0.5
 		add_child(tag)
 	net_pos = position
+
+var _last_y := 0.0
+
+func _process(delta: float) -> void:
+	if figure == null or not is_inside_tree():
+		return
+	var y := global_position.y
+	var grounded := is_on_floor() if not puppet else absf(y - _last_y) < 2.0 * delta # puppets: barely moving up or down
+	_last_y = y
+	figure.animate(delta, global_position, grounded)
 
 func _physics_process(delta: float) -> void:
 	if puppet:
@@ -138,11 +140,7 @@ func set_crouch(on: bool) -> void:
 	height = CROUCH_HEIGHT if on else HEIGHT
 	(collider.shape as CapsuleShape3D).height = height
 	collider.position.y = height / 2
-	body_mesh.position.y = height / 2
-	body_mesh.scale.y = height / HEIGHT
-	var visor := get_node_or_null("Visor") as Node3D
-	if visor != null:
-		visor.position.y = height * 0.8
+	figure.crouch = on
 
 func _room_to_stand() -> bool:
 	if not is_inside_tree():
