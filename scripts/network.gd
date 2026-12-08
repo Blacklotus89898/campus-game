@@ -134,7 +134,7 @@ func host(player_name: String, port := DEFAULT_PORT) -> Error:
 	local_name = clean(player_name)
 	names = {1: local_name}
 	colors = {1: game.local_color}
-	hats.looks = {1: game.my_hat()}
+	hats.looks = {1: game.progress.my_hat()}
 	if strike_mode:
 		strike.small = small_area
 		strike.zombies = zombie_mode
@@ -291,7 +291,7 @@ func _on_connected() -> void:
 	if multiplayer is SceneMultiplayer:
 		(multiplayer as SceneMultiplayer).send_bytes((VERSION_TAG + version).to_utf8_buffer(), 1)
 	_rpc_hello.rpc_id(1, local_name, game.local_color, game.local_team)
-	hats._rpc_look.rpc_id(1, game.my_hat())
+	hats._rpc_look.rpc_id(1, game.progress.my_hat())
 
 func _on_failed() -> void:
 	leave()

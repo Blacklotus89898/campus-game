@@ -37,5 +37,5 @@ func _rpc_looks(all: Dictionary) -> void:
 
 func apply_looks(all: Dictionary) -> void:
 	looks = all.duplicate()
-	net.game.on_looks()
+	net.game.progress.on_looks()
 

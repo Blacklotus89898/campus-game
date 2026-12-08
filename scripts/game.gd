@@ -18,6 +18,7 @@ var roster := Label.new()
 var toast := Label.new()
 var toast_left := 0.0
 var net := NetSession.new()
+var progress := GameProgress.new(self)
 var hud := HudText.new(self)
 var local_color := 0 # palette index
 var hopper := Paint.Hopper.new() # local copy, for the HUD and quick refusal
@@ -109,7 +110,7 @@ func _ready() -> void:
 	player.color = Palette.COLORS[Palette.clamp_index(local_color)]
 	player.position = SPAWN
 	add_child(player)
-	player.figure.set_hat(my_hat())
+	player.figure.set_hat(progress.my_hat())
 	for i in CAR_SPOTS.size():
 		var spot := CAR_SPOTS[i]
 		var c := Car.new()
@@ -264,9 +265,9 @@ func _add_light_and_hud() -> void:
 		sfx.set_music(Settings.music)
 		camera.fov = Settings.fov
 		sun.shadow_enabled = Settings.shadows
-		if player.figure.hat != my_hat():
-			player.figure.set_hat(my_hat())
-			net.hats.request_look(my_hat()))
+		if player.figure.hat != progress.my_hat():
+			player.figure.set_hat(progress.my_hat())
+			net.hats.request_look(progress.my_hat()))
 	pause_panel.closed.connect(resume)
 	hud.add_child(pause_panel)
 	var resume_button := Button.new()
@@ -538,7 +539,7 @@ func _tick_effects(delta: float) -> void:
 	for r in rune_nodes:
 		if r.visible:
 			r.rotate_y(delta * 2.0)
-	_tick_progress()
+	progress.tick()
 	var t := NetSession.now()
 	for cloud in smokes:
 		if cloud[1] <= t and is_instance_valid(cloud[2]):
@@ -1248,7 +1249,7 @@ func shake_near(at: Vector3, reach: float, most: float) -> void:
 		camera.shake(most * (1.0 - d / reach))
 
 func on_local_score() -> void:
-	round_xp += Progress.KILL if net.strike_mode else Progress.SCORE
+	progress.round_xp += Progress.KILL if net.strike_mode else Progress.SCORE
 	var line := streaks.kill(NetSession.now())
 	if line != "":
 		show_announce(line)
@@ -1440,8 +1441,8 @@ func _physics_process(delta: float) -> void:
 	if keys and Input.is_action_just_pressed("team") and net.strike_mode:
 		net.request_team(1 - net.strike.teams.get(multiplayer.get_unique_id(), 0))
 	banner.text = hud.banner_text()
-	if banner.text != "" and xp_summary != "" and (net.round.phase == Round.ENDED or (net.strike_mode and net.strike.phase == Strike.OVER)):
-		banner.text += "\n\n" + xp_summary
+	if banner.text != "" and progress.xp_summary != "" and (net.round.phase == Round.ENDED or (net.strike_mode and net.strike.phase == Strike.OVER)):
+		banner.text += "\n\n" + progress.xp_summary
 	banner.visible = banner.text != ""
 	scoreboard.visible = (keys and Input.is_action_pressed("scores")) or banner.visible
 	if scoreboard.visible:
@@ -1535,66 +1536,6 @@ func local_state() -> Array:
 	return [player.global_position, player.rotation.y, -1, 1.0 if player.crouching else 0.0] # on foot, "speed" says whether we crouch
 
 # --- progress (xp, levels, hats) ----------------------------------------------------
-
-var round_xp := 0 # earned this round, banked when it ends
-var xp_summary := "" # shown under the round-over banner
-var _awarded := "" # the round already banked
-
-func my_hat() -> int:
-	var level := Progress.level_of(Settings.xp)
-	return Settings.hat if Progress.hat_unlocked(Settings.hat, level) else Progress.best_hat(level)
-
-func on_looks() -> void:
-	for id in net.hats.looks:
-		var p := player_of(id)
-		if p != null and p.figure != null:
-			p.figure.set_hat(net.hats.looks[id])
-
-# Bank the round's xp once, when it ends: played + won (+ the wave, in zombies).
-func _tick_progress() -> void:
-	var key := ""
-	var won := false
-	var bonus := 0
-	var me := multiplayer.get_unique_id()
-	if net.strike_mode:
-		var s := net.strike
-		if s.phase != Strike.OVER or not s.teams.has(me):
-			return
-		key = "s%d" % s.round_no
-		won = s.last_winner == s.teams[me]
-		if s.zombies and won:
-			bonus = Progress.WAVE * s.round_no
-	elif net.is_online():
-		if net.round.phase != Round.ENDED:
-			return
-		key = "r%d" % net.round.number
-		won = Round.winners(net.scores).has(me)
-	if key == "" or key == _awarded:
-		return
-	_awarded = key
-	xp_summary = bank_xp(round_xp, won, bonus)
-	round_xp = 0
-
-# Adds the round to Settings.xp (saved) and returns the summary lines; a level up is also announced.
-func bank_xp(earned: int, won: bool, bonus: int) -> String:
-	var total := earned + Progress.PLAYED + (Progress.WIN if won else 0) + bonus
-	var before := Progress.level_of(Settings.xp)
-	Settings.xp += total
-	Settings.save()
-	var level := Progress.level_of(Settings.xp)
-	var bar: Array = Progress.into(Settings.xp)
-	var filled := int(20.0 * bar[0] / bar[1])
-	var lines := ["+%d XP%s   Level %d  [%s%s]  %d / %d" % [total, "  (win!)" if won else "", level, "#".repeat(filled), "-".repeat(20 - filled), bar[0], bar[1]]]
-	if level > before:
-		show_announce("LEVEL %d!" % level)
-		for h in Progress.unlocked_between(before, level):
-			lines.append("New hat: %s (Settings > Hat)" % Progress.HATS[h].name)
-		if Settings.hat < 0:
-			net.hats.request_look(my_hat()) # wearing the best one: put the new one on
-			player.figure.set_hat(my_hat())
-	if streaks.best >= 3:
-		lines.append("Best streak: %d" % streaks.best)
-	return "\n".join(lines)
 
 func add_remote(id: int, display_name: String, color_index := -1) -> void:
 	if id == multiplayer.get_unique_id() or remotes.has(id):
