@@ -63,6 +63,7 @@ const VERSION_TAG := "CGV:"
 const REFUSE_TAG := "CGX:"
 
 var magic := NetMagic.new()
+var packs := NetPacks.new()
 var throws := NetThrows.new()
 var walling := NetWalls.new()
 var melee := NetMelee.new()
@@ -73,6 +74,9 @@ func _init() -> void:
 	magic.name = "Magic"
 	magic.net = self
 	add_child(magic)
+	packs.name = "Packs"
+	packs.net = self
+	add_child(packs)
 	throws.name = "Throws"
 	throws.net = self
 	add_child(throws)
@@ -352,8 +356,8 @@ func host_hello(id: int, player_name: String, color: int, team := -1) -> void:
 			broadcast_round(false) # everyone sees the restored score
 	for w in walls:
 		walling._rpc_wall.rpc_id(id, w[0], w[1])
-	if strike_mode and not pack_on.is_empty():
-		_rpc_packs.rpc_id(id, pack_on)
+	if strike_mode and not packs.pack_on.is_empty():
+		packs._rpc_packs.rpc_id(id, packs.pack_on)
 	if strike_mode:
 		strike.add_player(id, team)
 		if back.has("team"):
@@ -681,7 +685,7 @@ func _tick_strike(delta: float) -> void:
 		return
 	host_strike_use(delta)
 	if strike.phase == Strike.LIVE:
-		host_check_packs(delta)
+		packs.host_check_packs(delta)
 		throws.host_burn(delta)
 		host_track_bomb()
 	var event := strike.tick(delta)
@@ -773,7 +777,7 @@ func host_strike_respawn() -> void:
 			host_send_spawn(id, spot)
 		elif bots.has(id):
 			bots[id].teleport(spot)
-	host_reset_packs()
+	packs.host_reset_packs()
 	broadcast_strike(true)
 
 @rpc("authority", "reliable")
@@ -873,56 +877,6 @@ func _host_kill(killer: int, victim: int, head := false) -> void:
 		_rpc_kill.rpc_id(id, killer, victim, head)
 	apply_kill(killer, victim, head)
 	host_eject_dead()
-
-# --- health packs ----------------------------------------------------------------
-
-const PACK_RESPAWN := 20.0
-const PACK_REACH := 1.8
-var pack_on: Array = [] # host: one flag per Game.pack_spots
-var pack_timer: Array = []
-
-func host_reset_packs() -> void:
-	pack_on = []
-	pack_timer = []
-	for i in game.pack_spots.size():
-		pack_on.append(true)
-		pack_timer.append(0.0)
-	_send_packs()
-
-func _send_packs() -> void:
-	for id in ready_peers:
-		_rpc_packs.rpc_id(id, pack_on)
-	game.show_packs(pack_on)
-
-func host_check_packs(delta: float) -> void:
-	if pack_on.size() != game.pack_spots.size():
-		host_reset_packs()
-	var changed := false
-	for i in pack_on.size():
-		if not pack_on[i]:
-			pack_timer[i] -= delta
-			if pack_timer[i] <= 0.0:
-				pack_on[i] = true
-				changed = true
-			continue
-		for id in strike.teams:
-			if not strike.is_alive(id) or not _on_foot(id):
-				continue
-			var where := _pos_of(id)
-			if Vector2(where.x, where.z).distance_to(Vector2(game.pack_spots[i].x, game.pack_spots[i].z)) > PACK_REACH:
-				continue
-			if strike.heal(id):
-				pack_on[i] = false
-				pack_timer[i] = PACK_RESPAWN
-				changed = true
-				broadcast_strike(false)
-				break
-	if changed:
-		_send_packs()
-
-@rpc("authority", "reliable")
-func _rpc_packs(flags: Array) -> void:
-	game.show_packs(flags)
 
 func _on_foot(id: int) -> bool:
 	if id == 1:

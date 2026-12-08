@@ -63,26 +63,26 @@ func run(t) -> void:
 	for p in host.pack_spots:
 		t.check(Strike._clear(Vector2(p.x, p.z), outlines, 1.0), "pack %s is on open ground" % str(p))
 	s.hp[1] = 40
-	host.net.host_reset_packs()
+	host.net.packs.host_reset_packs()
 	t.check(await h.wait_until(func(): return a.pack_nodes[0].visible and a.pack_nodes[3].visible), "packs show on clients")
 	host.player.global_position = host.pack_spots[2] - Vector3(0, 0.6, 0)
-	host.net.host_check_packs(0.05)
-	t.check(s.hp[1] == 90 and not host.net.pack_on[2], "walking over a pack heals 50")
+	host.net.packs.host_check_packs(0.05)
+	t.check(s.hp[1] == 90 and not host.net.packs.pack_on[2], "walking over a pack heals 50")
 	t.check(await h.wait_until(func(): return not a.pack_nodes[2].visible and a.net.strike.hp[1] == 90), "everyone sees it taken")
-	host.net.host_check_packs(0.05)
+	host.net.packs.host_check_packs(0.05)
 	t.check(s.hp[1] == 90, "a taken pack does nothing")
-	host.net.host_check_packs(Host_respawn())
-	t.check(host.net.pack_on[2], "pack returns after its timer")
+	host.net.packs.host_check_packs(Host_respawn())
+	t.check(host.net.packs.pack_on[2], "pack returns after its timer")
 	# A full-health player does not waste a pack.
 	s.hp[1] = Strike.HP
-	host.net.host_check_packs(0.05)
-	t.check(host.net.pack_on[2], "packs stay for those who are hurt")
+	host.net.packs.host_check_packs(0.05)
+	t.check(host.net.packs.pack_on[2], "packs stay for those who are hurt")
 	# Late joiner sees the packs.
 	s.hp[1] = 50
-	host.net.host_check_packs(0.05)
+	host.net.packs.host_check_packs(0.05)
 	var b := h.join("B", PORT)
 	t.check(await h.wait_until(func(): return b.pack_nodes.size() == 4 and not b.pack_nodes[2].visible and b.pack_nodes[0].visible), "late joiner gets the pack state")
 	h.close_all()
 
 func Host_respawn() -> float:
-	return NetSession.PACK_RESPAWN + 1.0
+	return NetPacks.PACK_RESPAWN + 1.0
