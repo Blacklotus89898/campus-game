@@ -29,7 +29,7 @@ Built with **Godot 4.7** and GDScript. Current version: **0.34.1** (playable pro
 
 ### Play a build
 
-1. Download and unzip the Windows build, then run `CampusGame.exe`. If Windows SmartScreen warns you, choose **More info → Run anyway**.
+1. Download the Windows zip from the [Releases](https://github.com/Blacklotus89898/campus-game/releases) page, unzip it, then run `CampusGame.exe`. If Windows SmartScreen warns you, choose **More info → Run anyway**.
 2. Enter a name, then choose one of:
    - **Solo** to play on your own, with bots if you pick a bot count.
    - **Host** to start a game, then share the room code shown on the menu.
@@ -131,4 +131,4 @@ Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributor
 
 ## License
 
-This repository has no license yet. All rights reserved.
+The code is released under the [MIT License](LICENSE). The map data in `data/` is derived from OpenStreetMap and stays under the [ODbL](https://opendatacommons.org/licenses/odbl/).
