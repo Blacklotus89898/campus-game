@@ -712,6 +712,7 @@ func team_spawn(s: Strike, id: int) -> Vector3:
 # Free modes: where player `index` (by sorted id) starts a round. King of the hill starts everyone
 # round the ring (the hill is far from the usual start line); other modes use the start line.
 const HILL_START := 25.0
+const STOOP_REACH := 4.0 # a boss shrinks this close to a door so it fits through
 
 func round_spot(index: int) -> Vector3:
 	var spots := hill_spots()
@@ -1065,6 +1066,8 @@ func _tick_figures() -> void:
 			continue
 		var out: bool = net.strike_mode and not net.strike.is_alive(id)
 		p.figure.set_item(Figure.NONE if out else net.weapon_of(id))
+		if p.size > Player.FIT_SIZE or p.stooped:
+			p.set_stoop(Interior.near_door(world.interiors, p.global_position, STOOP_REACH))
 
 func show_shot(shooter: int, to: Vector3, color: Color) -> void:
 	var from_player := player_of(shooter)

@@ -470,6 +470,17 @@ static func locate(plans: Array, at: Vector3) -> Array:
 		return [i, level, on_stairs]
 	return [-1, 0, false]
 
+# True if `at` is inside a building or within `reach` m (flat) of one of its doors.
+static func near_door(plans: Array, at: Vector3, reach: float) -> bool:
+	if locate(plans, at)[0] != -1:
+		return true
+	var flat := Vector2(at.x, at.z)
+	for p in plans:
+		for door in p.doors:
+			if flat.distance_to(door.pos) < reach:
+				return true
+	return false
+
 # Spots by the upper-floor windows: [position, outward direction (x, z)].
 static func perches(p: Dictionary) -> Array:
 	var out: Array = []

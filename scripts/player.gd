@@ -133,11 +133,23 @@ func head_line() -> float:
 
 # Crouch (or stand up: only if there is room above).
 var size := 1.0 # zombies come in sizes: collider and figure scale together
+const FIT_SIZE := 1.3 # the biggest that fits a door (Interior.DOOR_HIGH) and an indoor flight (FLIGHT_WIDTH)
+var stooped := false # a big one by a door or indoors shrinks to FIT_SIZE (Game._tick_figures)
 
 func set_size(k: float) -> void:
 	if is_equal_approx(k, size):
 		return
 	size = k
+	_apply_size()
+
+func set_stoop(on: bool) -> void:
+	if on == stooped:
+		return
+	stooped = on
+	_apply_size()
+
+func _apply_size() -> void:
+	var k := minf(size, FIT_SIZE) if stooped else size
 	height = HEIGHT * k
 	var shape := collider.shape as CapsuleShape3D
 	shape.radius = 0.4 * k
