@@ -1,6 +1,6 @@
 extends SceneTree
 # Bots only: a short Strike match on the small area, then a report of every round.
-# "$GD" --headless --path . --script res://tools/bot_match.gd -- --rounds=5 --bots=3
+# "$GD" --headless --path . --script res://tools/bot_match.gd -- --rounds=5 --bots=3 [--zombies | --mode=paint|hill|tag|guns|magic]
 # Checks the game plays out on its own: rounds end, bombs get planted, nobody stays stuck.
 
 var game: Game
@@ -17,6 +17,10 @@ var indoor_ticks := 0
 var upper_ticks := 0
 var live_ticks := 0
 var started := 0.0
+var free_mode := -1 # --mode=paint|hill|tag|guns|magic: a free-for-all match instead of Strike
+var tags := 0
+var hill_ticks := 0
+var last_it := 0
 
 func _initialize() -> void:
 	var bots := 3
@@ -27,12 +31,17 @@ func _initialize() -> void:
 			bots = int(arg.get_slice("=", 1))
 		elif arg == "--zombies":
 			zombies = true
+		elif arg.begins_with("--mode="):
+			free_mode = Party.parse(arg.get_slice("=", 1))
 	_start.call_deferred(bots)
 
 func _start(bots: int) -> void:
 	Settings.file = "user://bot_match_settings.cfg" # never touch the player's settings
 	game = Game.new()
 	game.name = "Game"
+	if free_mode >= 0:
+		_start_free(bots)
+		return
 	game.net.strike_mode = true
 	game.net.small_area = true
 	game.net.bot_fill = bots
@@ -127,3 +136,78 @@ func _holding(at: Vector3, s: Strike) -> bool:
 		if flat.distance_to(Vector2(spot.x, spot.z)) < Strike.SITE_RADIUS + 2.0:
 			return true
 	return false
+
+# --- free modes ----------------------------------------------------------------
+
+func _start_free(bots: int) -> void:
+	game.net.party.mode = free_mode
+	game.net.bot_fill = bots
+	game.net.bind_ip = "127.0.0.1"
+	root.add_child(game)
+	await process_frame
+	game.net.round.round_time = 60.0
+	game.net.round.left = 60.0
+	game.net.round.end_time = 2.0
+	if game.net.host("Watcher", 17890) != OK:
+		print("could not host")
+		quit(1)
+		return
+	started = Time.get_ticks_msec() / 1000.0
+	physics_frame.connect(_watch_free)
+
+func _watch_free() -> void:
+	if game == null or not game.is_inside_tree():
+		return
+	var net := game.net
+	game.player.global_position = Vector3(0, 0.1, 900) # the watcher is far away (still in the roster)
+	game.player.velocity = Vector3.ZERO
+	var delta := 1.0 / Engine.physics_ticks_per_second
+	if net.round.phase == Round.RUNNING:
+		if net.party.mode == Party.TAG and net.party.it != last_it:
+			if last_it != 0:
+				tags += 1
+			last_it = net.party.it
+		var spots := game.hill_spots()
+		if net.party.mode == Party.HILL and Engine.get_physics_frames() % 60 == 0 and OS.has_environment("HILL_DEBUG"):
+			var c: Vector3 = spots[net.party.hill_index % spots.size()]
+			var inside := []
+			for id in net.bots:
+				var b: Bot = net.bots[id]
+				var d := Vector2(b.body.global_position.x - c.x, b.body.global_position.z - c.z).length()
+				inside.append("%s%.0f%s%s" % [net.names[id].substr(4, 1), d, "*" if b.target != 0 else "", "s" if not b.body.can_shoot() else ""])
+			print("  ring: ", " ".join(inside))
+		for id in net.bots:
+			var body: Player = net.bots[id].body
+			live_ticks += 1
+			if net.party.mode == Party.HILL and not spots.is_empty():
+				var c: Vector3 = spots[net.party.hill_index % spots.size()]
+				if Vector2(body.global_position.x - c.x, body.global_position.z - c.z).length() <= Party.HILL_RADIUS:
+					hill_ticks += 1
+			var entry: Array = still.get(id, [body.global_position, 0.0])
+			if body.global_position.distance_to(entry[0]) > 1.5:
+				entry = [body.global_position, 0.0]
+			else:
+				entry[1] += delta
+			still[id] = entry
+			var idle_ok: bool = (net.party.mode == Party.TAG and net.party.it != id) or net.bots[id].target != 0 # runners wait while "it" is far; duels stand
+			if entry[1] > 12.0 and entry[1] - delta <= 12.0 and not idle_ok:
+				stuck_reports += 1
+				var hill_at: Vector3 = spots[net.party.hill_index % spots.size()] if not spots.is_empty() else Vector3.ZERO
+				report.append("  stuck? %s at %s (hill %s)" % [net.names.get(id, id), str(body.global_position.snapped(Vector3.ONE)), str(hill_at.snapped(Vector3.ONE))])
+	elif net.round.phase == Round.ENDED and last_phase != Round.ENDED:
+		var scores: Array = []
+		for id in net.bots:
+			scores.append("%s %d" % [net.names[id], net.scores.get(id, 0)])
+		report.append("round %d (%s): %s%s  (%.0f s)" % [net.round.number, Party.NAMES[net.party.mode], ", ".join(scores), "  tags %d" % tags if net.party.mode == Party.TAG else "", Time.get_ticks_msec() / 1000.0 - started])
+		print(report[report.size() - 1])
+		tags = 0
+		still.clear()
+		started = Time.get_ticks_msec() / 1000.0
+		if report.filter(func(l: String): return l.begins_with("round")).size() >= rounds:
+			for line in report:
+				print(line)
+			print("stuck reports: %d" % stuck_reports)
+			if net.party.mode == Party.HILL:
+				print("bot time in the ring: %d%%" % (100 * hill_ticks / maxi(live_ticks, 1)))
+			quit(0)
+	last_phase = net.round.phase

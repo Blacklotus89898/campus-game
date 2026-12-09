@@ -1,6 +1,6 @@
 class_name Bot
 extends RefCounted
-## A computer player in Strike, run by the host. It walks grid paths, plants/defends, and shoots what it can see.
+## A computer player, run by the host (Strike, zombies and every free mode). It walks grid paths, plants/defends, and shoots what it can see.
 
 const NAMES: Array[String] = ["Ada", "Blaise", "Curie", "Dewey", "Euler", "Fermi", "Gauss", "Hopper", "Ito", "Joule"]
 const SIGHT := 50.0
@@ -15,6 +15,7 @@ const WAYPOINT_REACH := 1.6
 const STAIR_REACH := 0.45 # scripted stair points are tight: a switchback has no room to cut corners
 const DUEL_RANGE := 20.0 # magic: walks closer than this before standing to fight
 const SPELL_MIN := 8.0 # magic: no fireball or blast at anyone closer (it would catch the bot too)
+const FLEE_FROM := 30.0 # tag: runs once "it" is this close
 const PERCH_SHARE := 2 # about one defender in this many holds a window upstairs
 
 static var _perches: Dictionary = {} # Interior plan id -> Interior.perches
@@ -53,6 +54,9 @@ var route_to := Vector2i(-1, -1) # (building index, level) the route leads to
 var lure := Vector3.INF # a decoy this bot turned to look at
 var lure_left := 0.0
 var perch: Array = [] # [position, outward direction (x, z)] of the window this defender holds, or []
+var picked_gun := false # free modes: a random gun once
+var flee_to := Vector3.INF # tag: where this bot runs from "it"
+var flee_left := 0.0
 
 func _init(bot_id: int, session: NetSession, player: Player) -> void:
 	id = bot_id
@@ -94,7 +98,7 @@ func update(delta: float) -> void:
 	var s := net.strike
 	net.states[id] = [id, body.global_position, body.view_yaw, -1, 0.0]
 	if not net.strike_mode:
-		_magic(delta)
+		_free(delta)
 		return
 	if not s.is_alive(id) or s.phase == Strike.OVER:
 		net.using[id] = false
@@ -180,20 +184,25 @@ func _pick_perch() -> void:
 
 # Magic (free mode): everyone is an enemy. Out of blast rings first, then bolts at the nearest seen
 # player, fireballs and blasts at those far enough away; nobody seen: walk to the nearest one.
-func _magic(delta: float) -> void:
+# Free modes (paintball, hill, tag, gun game, magic): everyone is fair game.
+func _free(delta: float) -> void:
 	net.using[id] = false
 	if net.round.phase != Round.RUNNING:
 		body.step(Vector2.ZERO, false, delta)
 		return
+	var p := net.party
+	if not picked_gun and (p.mode == Party.PAINT or p.mode == Party.HILL or p.mode == Party.TAG):
+		picked_gun = true
+		net.host_buy(id, rng.randi_range(Weapon.PISTOL, Weapon.SNIPER))
 	fire_left = maxf(fire_left - delta, 0.0)
-	var here := Vector2(body.global_position.x, body.global_position.z)
-	for spell in net.magic.spells:
-		var c: Vector3 = spell[1]
-		if spell[0] == Magic.BLAST and spell[2] != id and here.distance_to(Vector2(c.x, c.z)) < Magic.RADIUS[Magic.BLAST] + 1.0:
-			var away := (here - Vector2(c.x, c.z)).normalized() if here.distance_to(Vector2(c.x, c.z)) > 0.1 else Vector2(1, 0)
-			_face(away)
-			body.step(Vector2(0, -1), true, delta, false, true, false, Player.DASH)
-			return
+	if p.mode == Party.MAGIC and _dodge_blast(delta):
+		return
+	# Tag: whoever is not "it" runs; hits do nothing for them.
+	var runner := p.mode == Party.TAG and p.it != id and p.it != 0
+	if runner:
+		target = 0
+		_flee(net.game.player_of(p.it), delta)
+		return
 	think_left -= delta
 	if think_left <= 0.0:
 		think_left = THINK_EVERY
@@ -201,10 +210,14 @@ func _magic(delta: float) -> void:
 		if seen != target:
 			target = seen
 			reaction = REACTION
+	var hill := _hill() if p.mode == Party.HILL else Vector3.INF
 	var enemy := net.game.player_of(target) if target != 0 else null
 	if enemy == null or not net.names.has(target):
 		target = 0
-		var rune := _near_rune(25.0)
+		if hill.is_finite():
+			_move(Vector2(hill.x, hill.z), hill.y, delta)
+			return
+		var rune := _near_rune(25.0) if p.mode == Party.MAGIC else Vector3.INF
 		if rune.is_finite():
 			_move(Vector2(rune.x, rune.z), rune.y, delta)
 			return
@@ -219,7 +232,10 @@ func _magic(delta: float) -> void:
 	var eye := _eye()
 	var chest := enemy.global_position + Vector3.UP * 1.0
 	var to := chest - eye
-	if to.length() > DUEL_RANGE:
+	var weapon := net.weapon_of(id)
+	if hill.is_finite() and Vector2(body.global_position.x - hill.x, body.global_position.z - hill.z).length() > Party.HILL_RADIUS - 2.0:
+		_move(Vector2(hill.x, hill.z), hill.y, delta) # the ring first, shooting on the way
+	elif to.length() > duel_range(weapon):
 		_move(Vector2(enemy.global_position.x, enemy.global_position.z), enemy.global_position.y, delta)
 	else:
 		if dodge_left <= 0.0:
@@ -231,7 +247,7 @@ func _magic(delta: float) -> void:
 	if reaction > 0.0 or fire_left > 0.0:
 		return
 	var now := NetSession.now()
-	if to.length() > SPELL_MIN:
+	if p.mode == Party.MAGIC and to.length() > SPELL_MIN:
 		# A blast where they stand (they may walk out), else a fireball led a little ahead.
 		if rng.randf() < 0.5 and net.magic.host_spell(id, Magic.BLAST, eye, enemy.global_position + Vector3.UP * 0.3 - eye, now):
 			fire_left = 0.4
@@ -242,8 +258,65 @@ func _magic(delta: float) -> void:
 			fire_left = 0.4
 			return
 	var error := (AIM_ERROR + (0.03 if enemy.velocity.length() > 2.0 else 0.0)) * (1.0 + to.length() / AIM_FALLOFF)
-	if net.host_fire(id, eye, Weapon.bend(to.normalized(), error, rng), now):
-		fire_left = Weapon.STAFF_DEF.cooldown + rng.randf_range(0.1, 0.35)
+	if net.host_fire(id, eye, Weapon.bend(to.normalized(), error, rng), now, weapon == Weapon.SNIPER):
+		fire_left = Weapon.get_def(weapon).cooldown + rng.randf_range(0.1, 0.35)
+
+# How close a bot walks before it stands and shoots, by weapon.
+static func duel_range(weapon: int) -> float:
+	match weapon:
+		Weapon.SCATTER:
+			return 9.0
+		Weapon.RAPID:
+			return 16.0
+		Weapon.SNIPER:
+			return 40.0
+	return DUEL_RANGE
+
+# Magic: inside someone else's blast ring, dash out. True while dashing.
+func _dodge_blast(delta: float) -> bool:
+	var here := Vector2(body.global_position.x, body.global_position.z)
+	for spell in net.magic.spells:
+		var c: Vector3 = spell[1]
+		if spell[0] == Magic.BLAST and spell[2] != id and here.distance_to(Vector2(c.x, c.z)) < Magic.RADIUS[Magic.BLAST] + 1.0:
+			var away := (here - Vector2(c.x, c.z)).normalized() if here.distance_to(Vector2(c.x, c.z)) > 0.1 else Vector2(1, 0)
+			_face(away)
+			body.step(Vector2(0, -1), true, delta, false, true, false, Player.DASH)
+			return true
+	return false
+
+# King of the hill: the ring this round.
+func _hill() -> Vector3:
+	var spots := net.game.hill_spots()
+	return spots[net.party.hill_index % spots.size()] if not spots.is_empty() else Vector3.INF
+
+# Tag: run from "it" to whichever start spot is furthest from them; idle when "it" is far.
+func _flee(chaser: Player, delta: float) -> void:
+	if chaser == null or chaser.global_position.distance_to(body.global_position) > FLEE_FROM:
+		flee_to = Vector3.INF
+		body.step(Vector2.ZERO, false, delta)
+		return
+	flee_left -= delta
+	if not flee_to.is_finite() or flee_left <= 0.0 or Vector2(body.global_position.x - flee_to.x, body.global_position.z - flee_to.z).length() < 3.0:
+		flee_left = 3.0
+		flee_to = flee_spot(body.global_position, chaser.global_position, net.game.sites)
+	_move(Vector2(flee_to.x, flee_to.z), flee_to.y, delta)
+
+# Pure: of the start spots and `extra`, the one furthest from `chaser` that is not past it (the chaser is
+# not between `from` and the spot).
+static func flee_spot(from: Vector3, chaser: Vector3, extra: Array) -> Vector3:
+	var best := from
+	var best_score := -INF
+	var spots: Array = extra.duplicate()
+	for i in 8:
+		spots.append(Game.start_spot(i))
+	for spot: Vector3 in spots:
+		var away := spot.distance_to(chaser) - spot.distance_to(from) * 0.5
+		if (spot - from).normalized().dot((chaser - from).normalized()) > 0.5:
+			continue # running into them
+		if away > best_score:
+			best_score = away
+			best = spot
+	return best
 
 # The closest rune on offer within `reach` (Vector3.INF if none), unless this bot already holds one.
 func _near_rune(reach: float) -> Vector3:

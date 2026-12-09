@@ -70,7 +70,7 @@ func party_status_text() -> String:
 			var center: Vector3 = spots[p.hill_index % spots.size()]
 			var d := roundi(Vector2(game.player.global_position.x, game.player.global_position.z).distance_to(Vector2(center.x, center.z)))
 			var here := d <= Party.HILL_RADIUS
-			return "KING OF THE HILL: hold the green ring alone for points (%d m)%s   moves in %d s" % [d, "  - you are in it!" if here else "", ceili(p.hill_left)]
+			return "KING OF THE HILL: stand nearest the middle of the green ring (alone: double points; hits shove) (%d m)%s   moves in %d s" % [d, "  - you are in it!" if here else "", ceili(p.hill_left)]
 		Party.TAG:
 			if p.it == me:
 				return "YOU ARE IT: shoot someone to pass it on. Everyone else is scoring!"

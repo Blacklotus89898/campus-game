@@ -444,11 +444,9 @@ func host_fill_bots() -> void:
 	if not multiplayer.is_server():
 		return
 	if not strike_mode:
-		if party.mode != Party.MAGIC:
-			return
 		while bots.size() < bot_fill:
 			var added := _add_bot(-1)
-			host_teleport_bot(added, Game.start_spot(names.size() - 1))
+			host_teleport_bot(added, game.round_spot(names.size() - 1))
 		while bots.size() > bot_fill:
 			remove_bot(bots.keys()[bots.size() - 1])
 		return
@@ -610,7 +608,7 @@ func host_new_round() -> void:
 	var ids: Array = names.keys()
 	ids.sort()
 	for i in ids.size():
-		var spot := Game.start_spot(i)
+		var spot := game.round_spot(i)
 		if ids[i] == multiplayer.get_unique_id():
 			game.teleport_local(spot)
 		elif bots.has(ids[i]):
@@ -1048,6 +1046,9 @@ func apply_shot(shooter: int, to: Vector3, normal: Vector3, victim: int, score: 
 		var target := game.player_of(victim)
 		if target != null and not strike_mode:
 			target.hit_by(Paint.HIT_COLOR)
+			var from_body := game.player_of(shooter)
+			if party.mode == Party.HILL and from_body != null:
+				target.pop(Paint.hill_push(from_body.global_position, target.global_position), Paint.HIT_COLOR) # shove them off the hill
 		if victim == multiplayer.get_unique_id():
 			var from := game.player_of(shooter)
 			game.on_local_hit(Paint.HIT_COLOR, from.global_position if from != null else Vector3.INF)

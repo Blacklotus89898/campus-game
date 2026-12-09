@@ -10,6 +10,7 @@ func run(t) -> void:
 	t.check(Party.holder(c, {1: Vector3(2, 0, 2), 2: Vector3(-3, 0, 0)}) == 0, "two in the ring: contested")
 	t.check(Party.holder(c, {1: Vector3(20, 0, 0)}) == 0, "outside: nobody")
 	t.check(Party.holder(c, {1: Vector3(1, 20, 0)}) == 0, "on a roof above: nobody")
+	t.check(Party.king(c, {1: Vector3(2, 0, 2), 2: Vector3(-5, 0, 0)}) == [1, 2], "contested: the one nearest the middle is king")
 	var p := Party.new()
 	p.mode = Party.HILL
 	var got := []

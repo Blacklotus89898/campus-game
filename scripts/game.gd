@@ -709,6 +709,19 @@ func team_spawn(s: Strike, id: int) -> Vector3:
 		return start_spot(index)
 	return defender_spots[index % defender_spots.size()]
 
+# Free modes: where player `index` (by sorted id) starts a round. King of the hill starts everyone
+# round the ring (the hill is far from the usual start line); other modes use the start line.
+const HILL_START := 25.0
+
+func round_spot(index: int) -> Vector3:
+	var spots := hill_spots()
+	if net.strike_mode or net.party.mode != Party.HILL or spots.is_empty():
+		return start_spot(index)
+	var c: Vector3 = spots[net.party.hill_index % spots.size()]
+	var angle := TAU * index / 8.0
+	var v := Strike.free_spot(Vector2(c.x + cos(angle) * HILL_START, c.z + sin(angle) * HILL_START), building_outlines)
+	return Vector3(v.x, World.height(v.x, v.y) + 0.1, v.y)
+
 # Zombie waves come from a ring about 45 m round the survivors' spawn, off buildings and cover.
 const ZOMBIE_RING := 45.0
 

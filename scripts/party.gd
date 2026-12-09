@@ -1,7 +1,7 @@
 class_name Party
 extends RefCounted
-## Rules for the free (non-Strike) modes. Paintball: a hit scores. King of the hill: points for every
-## second you hold the ring alone. Tag: whoever is "it" passes it on with a hit; everyone else scores
+## Rules for the free (non-Strike) modes. Paintball: a hit scores. King of the hill: whoever stands nearest
+## the middle of the ring scores (half rate while others are in it too); a hit shoves. Tag: whoever is "it" passes it on with a hit; everyone else scores
 ## a point a second. Gun game: every hit is a point, and points move you down a ladder of weapons;
 ## the first to score with the last one wins the round. Pure rules: the host feeds in positions and hits, then syncs the result.
 
@@ -15,6 +15,7 @@ const LADDER: Array[int] = [Weapon.RAPID, Weapon.SCATTER, Weapon.BURST, Weapon.S
 const HITS_PER_GUN := 2
 const GUN_WIN := 10 # LADDER.size() * HITS_PER_GUN
 const HILL_RADIUS := 8.0
+const CONTESTED_RATE := 0.5 # the king's points per second while others stand in the ring too
 const HILL_MOVE := 60.0 # seconds before the hill moves to the next spot
 const TAG_IMMUNE := 3.0 # the new "it" cannot tag straight back
 
@@ -44,14 +45,24 @@ static func gun_for(score: int) -> int:
 
 # The one player in the ring, or 0 if it is empty or contested.
 static func holder(center: Vector3, positions: Dictionary) -> int:
-	var found := 0
+	var k := king(center, positions)
+	return k[0] if k[1] == 1 else 0
+
+# The player in the ring closest to the centre and how many are in it: [id or 0, count].
+# The king scores at full rate alone, CONTESTED_RATE with company: shove them off the middle.
+static func king(center: Vector3, positions: Dictionary) -> Array:
+	var best := 0
+	var best_d := INF
+	var count := 0
 	for id in positions:
 		var p: Vector3 = positions[id]
-		if Vector2(p.x - center.x, p.z - center.z).length() <= HILL_RADIUS and absf(p.y - center.y) < 6.0:
-			if found != 0:
-				return 0
-			found = id
-	return found
+		var d := Vector2(p.x - center.x, p.z - center.z).length()
+		if d <= HILL_RADIUS and absf(p.y - center.y) < 6.0:
+			count += 1
+			if d < best_d:
+				best_d = d
+				best = id
+	return [best, count]
 
 # A new round: a fresh "it" (picked from `ids`) and the next hill.
 func new_round(ids: Array, round_no: int, spots: int) -> void:
@@ -78,9 +89,9 @@ func tick(delta: float, positions: Dictionary, hill_center: Vector3, spots: int)
 			if hill_left <= 0.0 and spots > 0:
 				hill_left = HILL_MOVE
 				hill_index = (hill_index + 1) % spots
-			var king := holder(hill_center, positions)
-			if king != 0:
-				_add(king, delta, earned)
+			var k := king(hill_center, positions)
+			if k[0] != 0:
+				_add(k[0], delta * (1.0 if k[1] == 1 else CONTESTED_RATE), earned)
 		TAG:
 			if it != 0 and not positions.has(it):
 				return earned # "it" is driving or gone: the host picks again if they left
