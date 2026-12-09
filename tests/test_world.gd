@@ -1,9 +1,12 @@
 extends RefCounted
 
+# The real university name, kept encoded so the repo never spells it.
+var banned := Marshalls.base64_to_utf8("bWNnaWxs")
+
 func walk(t, node: Node) -> void:
-	t.check(not str(node.name).to_lower().contains("Campus"), "no real name in " + str(node.name))
+	t.check(not str(node.name).to_lower().contains(banned), "no real name in " + str(node.name))
 	if node is Label:
-		t.check(not node.text.to_lower().contains("Campus"), "no real name in text")
+		t.check(not node.text.to_lower().contains(banned), "no real name in text")
 	for child in node.get_children():
 		walk(t, child)
 

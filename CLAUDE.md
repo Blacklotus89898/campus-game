@@ -1,7 +1,7 @@
 # Campus Game
 
-Godot 4.7.2, GDScript. Low poly open-world game in a fictional university. Never use the real university's name or crest.
-Design and plan: `docs/superpowers/`. Remote: github.com/Blacklotus89898/campus-game (private; docs and data/osm_raw.json name the real university, scrub before making it public).
+Godot 4.7.2, GDScript. Low poly open-world game in a fictional university. Never use the real university's name or crest (tests/test_world.gd checks for it).
+Design and plan: `docs/superpowers/`. Remote: github.com/Blacklotus89898/campus-game (public, MIT).
 
 GD="C:/Users/songy/AppData/Local/Microsoft/WinGet/Packages/GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe/Godot_v4.7.2-stable_win64_console.exe"
 
